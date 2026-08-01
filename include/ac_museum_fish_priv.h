@@ -185,7 +185,9 @@ typedef struct _MUSEUM_FISH_ACTOR {
 //  data
 extern ACTOR_PROFILE Museum_Fish_Profile;
 // technically static, but this helps with vscode includes
+#ifndef LIBPORPOISE_PORT
 extern xyz_t suisou_pos[5];
+#endif
 extern int kusa_group_tbl[14];
 extern xyz_t kusa_pos[14];
 extern xyz_t hasu_pos;

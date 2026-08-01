@@ -138,7 +138,8 @@ extern void* mSM_ovlptr_dllcnv(void* proc, Submenu* submenu, int dlf_idx) {
         #ifdef GAMECUBE
         return; // ??
         #else
-        return NULL;
+        /* Native host builds link overlay entry points into the executable. */
+        return proc;
         #endif
     } else if (mSM_ovlptr_dllcnv_sub(proc, SubmenuArea_dlftbl, submenu, dlf_idx) == FALSE) {
         return NULL;

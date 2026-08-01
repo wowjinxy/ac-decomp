@@ -5,6 +5,10 @@ Famicom_srcs = files(
     #'ks_nes_draw.cpp'
 )
 
+if build_target != 'gc'
+    Famicom_srcs += files('ks_nes_host_stubs.cpp')
+endif
+
 Famicom_lib = static_library('Famicom',
     include_directories: project_includes,
     pic: false,

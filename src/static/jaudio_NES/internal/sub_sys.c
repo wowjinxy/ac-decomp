@@ -334,6 +334,12 @@ extern void Nap_AudioPortProcess(u32 msg) {
 }
 
 extern s32 Nap_CheckSpecChange(void) {
+#ifdef LIBPORPOISE_PORT
+    if (AUDIO_SYSTEM_READY != TRUE) {
+        return 1;
+    }
+#endif
+
     s32 msg;
     s32 res = Z_osRecvMesg(AG.spec_change_mq_p, (OSMesg*)&msg, OS_MESG_NOBLOCK);
 
@@ -356,6 +362,13 @@ static void __ClearSpecChangeQ(void) {
 }
 
 extern s32 Nap_StartSpecChange(s32 spec_id) {
+#ifdef LIBPORPOISE_PORT
+    if (AUDIO_SYSTEM_READY != TRUE) {
+        AG.spec_id = spec_id & 0xFF;
+        return 0;
+    }
+#endif
+
     s32 reset_status;
     OSMesg msg;
     s32 res;
@@ -406,6 +419,13 @@ extern s8 Nap_ReadSubPort(s32 groupId, s32 subtrackId, s32 portId) {
 }
 
 extern s8 Nap_ReadGrpPort(s32 groupId, s32 portId) {
+#ifdef LIBPORPOISE_PORT
+    if (groupId < 0 || groupId >= ARRAY_COUNT(AG.groups_p) || portId < 0 ||
+        portId >= ARRAY_COUNT(AG.groups[0].port) || AG.groups_p[groupId] == NULL) {
+        return -1;
+    }
+#endif
+
     return AG.groups_p[groupId]->port[portId];
 }
 

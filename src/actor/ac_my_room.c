@@ -18,6 +18,7 @@
 #include "m_mark_room.h"
 #include "sys_matrix.h"
 #include "m_rcp.h"
+#include "MSL_C/math.h"
 
 enum {
     aMR_ICON_LEAF,

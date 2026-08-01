@@ -282,6 +282,14 @@ void JFWDisplay::endRender() {
 }
 
 void JFWDisplay::endFrame() {
+#ifndef GAMECUBE
+    /* endFrame can flush GX before beginRender reaches waitForTick. */
+    if (!__VIHostAdoptRenderThread()) {
+        OSPanic(__FILE__, __LINE__,
+                "Host render-thread context handoff failed");
+        return;
+    }
+#endif
     JUTProcBar::getManager()->cpuEnd();
     JUTProcBar::getManager()->gpWaitStart();
 
@@ -316,6 +324,13 @@ void JFWDisplay::waitBlanking(int p1) {
 }
 
 void waitForTick(u32 p1, u16 p2) {
+#ifndef GAMECUBE
+    if (!__VIHostAdoptRenderThread()) {
+        OSPanic(__FILE__, __LINE__,
+                "Host render-thread context handoff failed");
+        return;
+    }
+#endif
     if (p1 != 0) {
         static s64 nextTick = OSGetTime();
         s64 time = OSGetTime();
@@ -327,19 +342,28 @@ void waitForTick(u32 p1, u16 p2) {
     } else {
         static u32 nextCount = VIGetRetraceCount();
         u32 uVar1 = (p2 == 0) ? 1 : p2;
+#ifdef GAMECUBE
         OSMessage msg;
         do {
             if (!OSReceiveMessage(JUTVideo::getManager()->getMessageQueue(), &msg, OS_MESSAGE_BLOCK)) {
                 msg = 0;
             }
-        } 
-        #ifdef GAMECUBE
+        }
         while (((int)msg - (int)nextCount) < 0);
         nextCount = (int)msg + uVar1;
-        #else
-        while (((s64)msg - (s64)nextCount) < 0);
-        nextCount = (s64)msg + uVar1;
-        #endif
+#else
+        u32 retraceCount;
+        do {
+            OSMessage callbackMessage;
+            VIWaitForRetrace();
+            OSReceiveMessage(
+                JUTVideo::getManager()->getMessageQueue(),
+                &callbackMessage,
+                OS_MESSAGE_NOBLOCK);
+            retraceCount = VIGetRetraceCount();
+        } while ((s32)(retraceCount - nextCount) < 0);
+        nextCount = retraceCount + uVar1;
+#endif
     }
 }
 

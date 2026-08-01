@@ -2,6 +2,9 @@
 #define EMU64_HPP
 
 #include "types.h"
+#ifdef LIBPORPOISE_PORT
+#include <stdint.h>
+#endif
 // #include "va_args.h"
 #include <libc/stdarg.h>
 #ifdef GAMECUBE
@@ -38,6 +41,14 @@
 #define MTX_STACK_SIZE 10
 #define VTX_COUNT 128
 #define NUM_LIGHTS 8
+
+/* Display-list words remain 32-bit console data.  Resolved addresses are
+ * native pointers on a host build, but stay 32-bit for the GameCube ABI. */
+#ifdef LIBPORPOISE_PORT
+typedef uintptr_t emu64_addr_t;
+#else
+typedef u32 emu64_addr_t;
+#endif
 
 #define EMU64_WARNING_COUNT 10
 #define EMU64_WARN_IDX_DL 4
@@ -142,51 +153,67 @@ typedef va_list __tag_va_List;
 }
 
 float fastcast_float(register unsigned char* s) {
+#ifdef __MWERKS__
     register float f;
 
-#ifdef __MWERKS__ // clang-format off
+    // clang-format off
     asm {
         psq_l f, 0(s), 1, 2
     }
-#endif // clang-format on
+    // clang-format on
 
     return f;
+#else
+    return (float)*s;
+#endif
 }
 
 float fastcast_float(register unsigned short* s) {
+#ifdef __MWERKS__
     register float f;
 
-#ifdef __MWERKS__ // clang-format off
+    // clang-format off
     asm {
         psq_l f, 0(s), 1, 3
     }
-#endif // clang-format on
+    // clang-format on
 
     return f;
+#else
+    return (float)*s;
+#endif
 }
 
 float fastcast_float(register signed char* s) {
+#ifdef __MWERKS__
     register float f;
 
-#ifdef __MWERKS__ // clang-format off
+    // clang-format off
     asm {
         psq_l f, 0(s), 1, 4
     }
-#endif // clang-format on
+    // clang-format on
 
     return f;
+#else
+    return (float)*s;
+#endif
 }
 
 float fastcast_float(register short* s) {
+#ifdef __MWERKS__
     register float f;
 
-#ifdef __MWERKS__ // clang-format off
+    // clang-format off
     asm {
         psq_l f, 0(s), 1, 5
     }
-#endif // clang-format on
+    // clang-format on
 
     return f;
+#else
+    return (float)*s;
+#endif
 }
 
 #define number(n) ARRAY_COUNT(n)
@@ -591,6 +618,14 @@ class emu64 : public emu64_print {
                       unsigned int start_wd, unsigned int start_ht, unsigned int end_wd, unsigned int end_ht,
                       unsigned int line_siz);
     unsigned int tmem_swap(unsigned int ofs, unsigned int blk_siz) {
+#ifdef LIBPORPOISE_PORT
+        /* setup_texture_tile uses zero as this converter's identity-mapping
+         * sentinel for ordinary LoadBlock input. The original Gekko path
+         * accepts it, whereas a native host integer divide raises SIGFPE. */
+        if (blk_siz == 0) {
+            return ofs;
+        }
+#endif
         u16 block = ofs / blk_siz;
         return ofs ^ ((block >> 1) & 4);
     }
@@ -605,6 +640,9 @@ class emu64 : public emu64_print {
     }
     u16* tlutconv_new(u16* tlut, unsigned int tlut_fmt, unsigned int count);
     void tlutconv(u16* src_tlut, u16* dst_tlut, unsigned int count, unsigned int tlut_fmt);
+#ifdef LIBPORPOISE_PORT
+    u16* tlut_native_to_be_new(u16* tlut, unsigned int count);
+#endif
     int replace_combine_to_tev(Gfx* g);
     int combine_auto();
     int combine_tev();
@@ -628,7 +666,7 @@ class emu64 : public emu64_print {
     void print_combine(u64 combine);
     void print_combine_tev(u64 combine_tev);
     void print_guMtxXFM1F_dol2(MtxP mtx, GXProjectionType type, float x, float y, float z);
-    u32 seg2k0(u32 seg);
+    emu64_addr_t seg2k0(u32 seg);
     void setup_texture_tile(int tile);
     void setup_1tri_2tri_1quad(unsigned int vtx_idx);
     void draw_1tri_2tri_1quad(unsigned int n_verts, ...);
@@ -688,6 +726,7 @@ class emu64 : public emu64_print {
     void dl_G_CULLDL();
     void dl_G_BRANCH_Z();
     void dl_G_TEXTURE();
+    void dl_G_DMA_IO();
     void dl_G_POPMTX();
     void dl_G_GEOMETRYMODE();
     void dl_G_MOVEWORD();
@@ -736,8 +775,8 @@ private:
     /* 0x0060 */ ucode_info* ucode_info_p;
     /* 0x0064 */ int ucode_type; // maybe?
     /* 0x0068 */ int _0068;      /* ??? */
-    /* 0x006C */ u32 segments[EMU64_NUM_SEGMENTS];
-    /* 0x00AC */ u32 DL_stack[DL_MAX_STACK_LEVEL];
+    /* 0x006C */ emu64_addr_t segments[EMU64_NUM_SEGMENTS];
+    /* 0x00AC */ Gfx* DL_stack[DL_MAX_STACK_LEVEL];
     /* 0x00F4 */ s8 DL_stack_level;
     /* 0x00F8 */ u32 othermode_high;
     /* 0x00FC */ u32 othermode_low;
@@ -754,6 +793,10 @@ private:
     /* 0x03F8 */ Gsettile_dolphin settile_dolphin_cmds[NUM_TILES];
     /* 0x0438 */ Gsettilesize_Dolphin settilesize_dolphin_cmds[NUM_TILES];
     /* 0x0478 */ Gsetimg_new now_setimg;
+#ifdef LIBPORPOISE_PORT
+    /* Resolved host pointer for the 32-bit address retained in now_setimg. */
+    void* now_setimg_address;
+#endif
     /* 0x0480 */ u8 tex_edge_alpha;
 
     /* 0x0484 */ union {

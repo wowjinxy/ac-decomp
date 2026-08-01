@@ -23,10 +23,11 @@ JKRHeap* JKRAramStream::transHeap = nullptr;
 JKRAramStream* JKRAramStream::create(s32 param) {
     if (JKRAramStream::sAramStreamObject == nullptr) {
         #ifdef GAMECUBE
-        //TODO
         JKRAramStream::sAramStreamObject = new (JKRGetSystemHeap(), 0) JKRAramStream(param);
-        setTransBuffer(nullptr, 0, nullptr);
+        #else
+        JKRAramStream::sAramStreamObject = new JKRAramStream(param);
         #endif
+        setTransBuffer(nullptr, 0, nullptr);
     }
     return JKRAramStream::sAramStreamObject;
 }

@@ -30,9 +30,13 @@ DSPchannel_* GetDspHandle(u8 idx)
  * Address:	........
  * Size:	000034
  */
-DSPchannel_* GetDspHandleNc(u8)
+DSPchannel_* GetDspHandleNc(u8 idx)
 {
+#ifdef LIBPORPOISE_PORT
+	return idx < CH_BUF_LENGTH ? &CH_BUF[idx] : NULL;
+#else
 	// UNUSED FUNCTION
+#endif
 }
 
 /*
@@ -52,7 +56,11 @@ FXBuffer* GetFxHandle(u8 idx)
  */
 FXBuffer* GetFxHandleNc(u8 idx)
 {
+#ifdef LIBPORPOISE_PORT
+	return idx < FX_BUF_LENGTH ? &FX_BUF[idx] : NULL;
+#else
 	// UNUSED FUNCTION
+#endif
 }
 
 /*

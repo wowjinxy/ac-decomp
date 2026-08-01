@@ -22,6 +22,57 @@
 
 #include <PR/ultratypes.h>
 
+#ifdef LIBPORPOISE_PORT
+#include <stddef.h>
+#include <stdint.h>
+#include <dolphin/os/OSHostAddress.h>
+#include <porpoise/host_static_u32.h>
+
+/*
+ * Display-list words remain the canonical 32-bit N64/GameCube wire format on
+ * every host.  Integer payloads are already wire words and must not be put in
+ * the host-address table.  Pointer payloads use libPorpoise's 32-bit transport
+ * policy so native low addresses cannot be mistaken for segmented addresses.
+ * Legacy pointer-typed numeric constants are still wire addresses; keeping
+ * that distinction here prevents the native-pointer encoder from tokenizing
+ * values such as (UltraMtx*)SEGMENT_ADDR(...).
+ */
+static inline u32 __GBIHostEncodePointerWord(const void* pointer) {
+    return __OSHostEncodePointerWord(pointer);
+}
+
+#if defined(__GNUC__) || defined(__clang__)
+#define __GBI_DYNAMIC_WORD(value)                                                   \
+    (__builtin_classify_type(value) == 5 &&                                         \
+             !__builtin_constant_p((uintptr_t)(value))                              \
+         ? __GBIHostEncodePointerWord((const void*)(uintptr_t)(value))               \
+         : (u32)(uintptr_t)(value))
+#else
+#define __GBI_DYNAMIC_WORD(value) __GBIHostEncodePointerWord((const void*)(uintptr_t)(value))
+#endif
+
+/* Static display lists cannot call the token allocator during initialization. */
+#define __GBI_STATIC_WORD(value) ((u32)(uintptr_t)(value))
+
+#if defined(LIBPORPOISE_BUILD_WIN64) && defined(__GNUC__) && !defined(__cplusplus)
+#define __GBI_STATIC_COMMAND(first, second) \
+    { .host_static_pointer = PORPOISE_HOST_STATIC_U32_BITS((first), (second)) }
+#else
+#define __GBI_STATIC_COMMAND(first, second) \
+    {{ (u32)(first), __GBI_STATIC_WORD(second) }}
+#endif
+
+#define __GBI_JOIN_INNER(a, b) a##b
+#define __GBI_JOIN(a, b) __GBI_JOIN_INNER(a, b)
+#define __GBI_STATIC_ASSERT(expression) \
+    typedef char __GBI_JOIN(__gbi_static_assert_, __LINE__)[(expression) ? 1 : -1]
+#else
+#define __GBI_DYNAMIC_WORD(value) ((unsigned int)(value))
+#define __GBI_STATIC_WORD(value) ((unsigned int)(value))
+#define __GBI_STATIC_COMMAND(first, second) \
+    {{ (unsigned int)(first), __GBI_STATIC_WORD(second) }}
+#endif
+
 /*
  * To use the F3DEX ucodes, define F3DEX_GBI before include this file.
  *
@@ -1481,6 +1532,206 @@ typedef union {
 /*
  *  Graphics DMA Packet
  */
+#ifdef LIBPORPOISE_PORT
+/*
+ * GCC and Clang allocate bit-fields from the least-significant bit on the
+ * little-endian hosts supported by libPorpoise.  These declarations therefore
+ * list each canonical 32-bit word from bit 0 upward.  The target declarations
+ * below remain byte-for-byte unchanged for the big-endian GameCube build.
+ */
+typedef struct {
+    u32 len : 16;
+    u32 par : 8;
+    u32 cmd : 8;
+    u32 addr;
+} Gdma;
+
+typedef struct {
+    u32 pad : 24;
+    u32 cmd : 8;
+    Tri tri;
+} Gtri;
+
+typedef struct {
+    u32 pad1 : 24;
+    u32 cmd : 8;
+    u32 param : 8;
+    u32 pad2 : 24;
+} Gpopmtx;
+
+typedef struct {
+    u32 number : 8;
+    u32 mw_index : 8;
+    u32 pad0 : 8;
+    u32 cmd : 8;
+    u32 base : 24;
+    u32 pad1 : 8;
+} Gsegment;
+
+typedef struct {
+    u32 len : 8;
+    u32 sft : 8;
+    u32 pad0 : 8;
+    u32 cmd : 8;
+    u32 data;
+} GsetothermodeL;
+
+typedef GsetothermodeL GsetothermodeH;
+
+typedef struct {
+    u32 on : 8;
+    u32 tile : 8;
+    u32 lodscale : 8;
+    u32 cmd : 8;
+    u32 t : 16;
+    u32 s : 16;
+} Gtexture;
+
+typedef struct {
+    u32 pad : 24;
+    u32 cmd : 8;
+    Tri line;
+} Gline3D;
+
+typedef struct {
+    u32 pad1 : 24;
+    u32 cmd : 8;
+    u32 scale : 16;
+    u32 pad2 : 16;
+} Gperspnorm;
+
+typedef struct {
+    u32 wd : 12;
+    u32 pad : 7;
+    u32 siz : 2;
+    u32 fmt : 3;
+    u32 cmd : 8;
+    u32 dram;
+} Gsetimg;
+
+typedef struct {
+    u32 muxs0 : 24;
+    u32 cmd : 8;
+    u32 muxs1;
+} Gsetcombine;
+
+typedef struct {
+    u32 prim_level : 8;
+    u32 prim_min_level : 8;
+    u32 pad : 8;
+    u32 cmd : 8;
+    u32 color;
+} Gsetcolor;
+
+typedef struct {
+    u32 y0frac : 2;
+    u32 y0 : 10;
+    u32 x0frac : 2;
+    u32 x0 : 10;
+    u32 cmd : 8;
+    u32 y1frac : 2;
+    u32 y1 : 10;
+    u32 x1frac : 2;
+    u32 x1 : 10;
+    u32 pad : 8;
+} Gfillrect;
+
+typedef struct {
+    u32 tmem : 9;
+    u32 line : 9;
+    u32 pad0 : 1;
+    u32 siz : 2;
+    u32 fmt : 3;
+    u32 cmd : 8;
+    u32 shifts : 4;
+    u32 masks : 4;
+    u32 ms : 1;
+    u32 cs : 1;
+    u32 shiftt : 4;
+    u32 maskt : 4;
+    u32 mt : 1;
+    u32 ct : 1;
+    u32 palette : 4;
+    u32 tile : 3;
+    u32 pad1 : 5;
+} Gsettile;
+
+typedef struct {
+    u32 tl : 12;
+    u32 sl : 12;
+    u32 cmd : 8;
+    u32 th : 12;
+    u32 sh : 12;
+    u32 tile : 3;
+    u32 pad : 5;
+} Gloadtile;
+
+typedef Gloadtile Gloadblock;
+typedef Gloadtile Gsettilesize;
+typedef Gloadtile Gloadtlut;
+
+typedef struct {
+    u32 yl : 12;
+    u32 xl : 12;
+    u32 cmd : 8;
+    u32 yh : 12;
+    u32 xh : 12;
+    u32 tile : 3;
+    u32 pad1 : 5;
+    u32 t : 16;
+    u32 s : 16;
+    u32 dtdy : 16;
+    u32 dsdx : 16;
+} Gtexrect;
+
+#define MakeTexRect(xh,yh,flip,tile,xl,yl,s,t,dsdx,dtdy) \
+    G_TEXRECT, xh, yh, 0, flip, 0, tile, xl, yl, s, t, dsdx, dtdy
+
+typedef struct {
+    u32 w0;
+    u32 w1;
+    u32 w2;
+    u32 w3;
+} TexRect;
+
+typedef struct {
+    u32 w0;
+    u32 w1;
+} Gwords;
+
+typedef union {
+    Gwords words;
+    const void* host_static_pointer;
+    Gdma dma;
+    Gtri tri;
+    Gline3D line;
+    Gpopmtx popmtx;
+    Gsegment segment;
+    GsetothermodeH setothermodeH;
+    GsetothermodeL setothermodeL;
+    Gtexture texture;
+    Gperspnorm perspnorm;
+    Gsetimg setimg;
+    Gsetcombine setcombine;
+    Gsetcolor setcolor;
+    Gfillrect fillrect;
+    Gsettile settile;
+    Gloadtile loadtile;
+    Gsettilesize settilesize;
+    Gloadtlut loadtlut;
+    u64 force_structure_alignment;
+} Gfx;
+
+__GBI_STATIC_ASSERT(sizeof(Gwords) == 8);
+__GBI_STATIC_ASSERT(offsetof(Gwords, w1) == 4);
+__GBI_STATIC_ASSERT(sizeof(Gdma) == 8);
+__GBI_STATIC_ASSERT(sizeof(Gsetimg) == 8);
+__GBI_STATIC_ASSERT(sizeof(Gsetcolor) == 8);
+__GBI_STATIC_ASSERT(sizeof(Gfx) == 8);
+__GBI_STATIC_ASSERT(sizeof(Gfx[2]) == 16);
+__GBI_STATIC_ASSERT(sizeof(Gtexrect) == 16);
+__GBI_STATIC_ASSERT(sizeof(TexRect) == 16);
+#else
 typedef struct {
 	int		cmd:8;
 	unsigned int	par:8;
@@ -1696,6 +1947,7 @@ typedef union {
 	Gloadtlut	loadtlut;
         long long int	force_structure_alignment;
 } Gfx;
+#endif
 
 /*
  * Macros to assemble the graphics display list
@@ -1709,13 +1961,12 @@ typedef union {
 	Gfx *_g = (Gfx *)(pkt);						\
 									\
 	_g->words.w0 = _SHIFTL((c), 24, 8) | _SHIFTL((l), 0, 24);	\
-	_g->words.w1 = (unsigned int)(s);				\
+	_g->words.w1 = __GBI_DYNAMIC_WORD(s);				\
 }
 
 #define	gsDma0p(c, s, l)						\
-{{									\
-	_SHIFTL((c), 24, 8) | _SHIFTL((l), 0, 24), (unsigned int)(s)	\
-}}
+	__GBI_STATIC_COMMAND(\
+		_SHIFTL((c), 24, 8) | _SHIFTL((l), 0, 24), (s))
 
 #define	gDma1p(pkt, c, s, l, p)						\
 {									\
@@ -1723,7 +1974,7 @@ typedef union {
 									\
 	_g->words.w0 = (_SHIFTL((c), 24, 8) | _SHIFTL((p), 16, 8) |	\
 			_SHIFTL((l), 0, 16));				\
-	_g->words.w1 = (unsigned int)(s);				\
+	_g->words.w1 = __GBI_DYNAMIC_WORD(s);				\
 }
 
 #ifdef GAMECUBE
@@ -1734,12 +1985,10 @@ typedef union {
         (unsigned int)(s)						\
 }}
 #else
-//TODO
 #define	gsDma1p(c, s, l, p)						\
-{{									\
-	(_SHIFTL((c), 24, 8) | _SHIFTL((p), 16, 8) | 			\
-	 _SHIFTL((l), 0, 16)), 						\
-}}
+	__GBI_STATIC_COMMAND(\
+		(_SHIFTL((c), 24, 8) | _SHIFTL((p), 16, 8) | 		\
+		 _SHIFTL((l), 0, 16)), (s))
 #endif
 
 #define	gDma2p(pkt, c, adrs, len, idx, ofs)				\
@@ -1747,7 +1996,7 @@ typedef union {
 	Gfx *_g = (Gfx *)(pkt);						\
 	_g->words.w0 = (_SHIFTL((c),24,8)|_SHIFTL(((len)-1)/8,19,5)|	\
 			_SHIFTL((ofs)/8,8,8)|_SHIFTL((idx),0,8));	\
-	_g->words.w1 = (unsigned int)(adrs);				\
+	_g->words.w1 = __GBI_DYNAMIC_WORD(adrs);				\
 }
 #ifdef GAMECUBE
 #define	gsDma2p(c, adrs, len, idx, ofs)					\
@@ -1757,12 +2006,10 @@ typedef union {
         (unsigned int)(adrs)						\
 }}
 #else
-//TODO
 #define	gsDma2p(c, adrs, len, idx, ofs)					\
-{{									\
-	(_SHIFTL((c),24,8)|_SHIFTL(((len)-1)/8,19,5)|			\
-	 _SHIFTL((ofs)/8,8,8)|_SHIFTL((idx),0,8)),			\
-}}
+	__GBI_STATIC_COMMAND(\
+		(_SHIFTL((c),24,8)|_SHIFTL(((len)-1)/8,19,5)|		\
+		 _SHIFTL((ofs)/8,8,8)|_SHIFTL((idx),0,8)), (adrs))
 #endif
 
 #define	gSPNoOp(pkt)		gDma0p(pkt, G_SPNOOP, 0, 0)
@@ -1793,7 +2040,7 @@ typedef union {
 	Gfx *_g = (Gfx *)(pkt);						\
 	_g->words.w0 =							\
 	  _SHIFTL(G_VTX,24,8)|_SHIFTL((n),12,8)|_SHIFTL((v0)+(n),1,7);	\
-	_g->words.w1 = (unsigned int)(v);				\
+	_g->words.w1 = __GBI_DYNAMIC_WORD(v);				\
 }
 #ifdef GAMECUBE
 # define	gsSPVertex(v, n, v0)					\
@@ -1802,11 +2049,10 @@ typedef union {
         (unsigned int)(v)						\
 }}
 #else
-//TODO
 # define	gsSPVertex(v, n, v0)					\
-{{									\
-	(_SHIFTL(G_VTX,24,8)|_SHIFTL((n),12,8)|_SHIFTL((v0)+(n),1,7)),	\
-}}
+	__GBI_STATIC_COMMAND(\
+		(_SHIFTL(G_VTX,24,8)|_SHIFTL((n),12,8)|			\
+		 _SHIFTL((v0)+(n),1,7)), (v))
 #endif
 #elif	(defined(F3DEX_GBI)||defined(F3DLP_GBI))
 /*
@@ -1871,13 +2117,11 @@ typedef union {
 	Gfx *_g = (Gfx *)(pkt);						\
 									\
 	_g->words.w0 = _SHIFTL((c), 24, 8);				\
-	_g->words.w1 = (unsigned int)(p0);				\
+	_g->words.w1 = __GBI_DYNAMIC_WORD(p0);				\
 }
 
 #define	gsImmp1(c, p0)							\
-{{									\
-	_SHIFTL((c), 24, 8), (unsigned int)(p0)				\
-}}
+	__GBI_STATIC_COMMAND(_SHIFTL((c), 24, 8), (p0))
 
 #define	gImmp2(pkt, c, p0, p1)						\
 {									\
@@ -1913,14 +2157,13 @@ typedef union {
 									\
 	_g->words.w0 = (_SHIFTL((c), 24, 8)  | _SHIFTL((p0), 8, 16) |	\
 			_SHIFTL((p1), 0, 8));				\
-	_g->words.w1 = (unsigned int) (dat);				\
+	_g->words.w1 = __GBI_DYNAMIC_WORD(dat);				\
 }
 
 #define	gsImmp21(c, p0, p1, dat)					\
-{{									\
-	_SHIFTL((c), 24, 8) | _SHIFTL((p0), 8, 16) | _SHIFTL((p1), 0, 8),\
-        (unsigned int) (dat)						\
-}}
+	__GBI_STATIC_COMMAND(\
+		_SHIFTL((c), 24, 8) | _SHIFTL((p0), 8, 16) |		\
+		_SHIFTL((p1), 0, 8), (dat))
 
 #ifdef	F3DEX_GBI_2
 #define gMoveWd(pkt, index, offset, data)				\
@@ -2358,7 +2601,7 @@ typedef union {
 {									\
 	Gfx *_g = (Gfx *)(pkt);						\
 	_g->words.w0 = _SHIFTL(G_RDPHALF_1,24,8);			\
-	_g->words.w1 = (unsigned int)(dl);				\
+	_g->words.w1 = __GBI_DYNAMIC_WORD(dl);				\
 	_g = (Gfx *)(pkt);						\
 	_g->words.w0 = (_SHIFTL(G_BRANCH_Z,24,8)|			\
 		        _SHIFTL((vtx)*5,12,12)|_SHIFTL((vtx)*2,0,12));	\
@@ -2366,8 +2609,7 @@ typedef union {
 }
 
 #define	gsSPBranchLessZrg(dl, vtx, zval, near, far, flag, zmin, zmax)	      \
-{{	_SHIFTL(G_RDPHALF_1,24,8),					      \
-	(unsigned int)(dl),						}},    \
+	__GBI_STATIC_COMMAND(_SHIFTL(G_RDPHALF_1,24,8), (dl)),		      \
 {{	_SHIFTL(G_BRANCH_Z,24,8)|_SHIFTL((vtx)*5,12,12)|_SHIFTL((vtx)*2,0,12),\
 	G_DEPTOZSrg(zval, near, far, flag, zmin, zmax),			}}
 
@@ -2387,7 +2629,7 @@ typedef union {
 {									\
 	Gfx *_g = (Gfx *)(pkt);						\
 	_g->words.w0 = _SHIFTL(G_RDPHALF_1,24,8);			\
-	_g->words.w1 = (unsigned int)(dl);				\
+	_g->words.w1 = __GBI_DYNAMIC_WORD(dl);				\
 	_g = (Gfx *)(pkt);						\
 	_g->words.w0 = (_SHIFTL(G_BRANCH_Z,24,8)|			\
 		        _SHIFTL((vtx)*5,12,12)|_SHIFTL((vtx)*2,0,12));	\
@@ -2395,8 +2637,7 @@ typedef union {
 }
 
 #define	gsSPBranchLessZraw(dl, vtx, zval)				\
-{{	_SHIFTL(G_RDPHALF_1,24,8),					      \
-	(unsigned int)(dl),						}},    \
+	__GBI_STATIC_COMMAND(_SHIFTL(G_RDPHALF_1,24,8), (dl)),		      \
 {{	_SHIFTL(G_BRANCH_Z,24,8)|_SHIFTL((vtx)*5,12,12)|_SHIFTL((vtx)*2,0,12),\
 	(unsigned int)(zval),						}}
 
@@ -2410,19 +2651,18 @@ typedef union {
 {									\
 	Gfx *_g = (Gfx *)(pkt);						\
 	_g->words.w0 = _SHIFTL(G_RDPHALF_1,24,8);			\
-	_g->words.w1 = (unsigned int)(uc_dstart);			\
+	_g->words.w1 = __GBI_DYNAMIC_WORD(uc_dstart);			\
 	_g = (Gfx *)(pkt);						\
 	_g->words.w0 = (_SHIFTL(G_LOAD_UCODE,24,8)|			\
 			_SHIFTL((int)(uc_dsize)-1,0,16));		\
-	_g->words.w1 = (unsigned int)(uc_start);			\
+	_g->words.w1 = __GBI_DYNAMIC_WORD(uc_start);			\
 }
 
 #define	gsSPLoadUcodeEx(uc_start, uc_dstart, uc_dsize)			\
-{{	_SHIFTL(G_RDPHALF_1,24,8),					\
-	(unsigned int)(uc_dstart),				}},	\
-{{	_SHIFTL(G_LOAD_UCODE,24,8)|					\
-	  _SHIFTL((int)(uc_dsize)-1,0,16),				\
-	(unsigned int)(uc_start),				}}
+	__GBI_STATIC_COMMAND(_SHIFTL(G_RDPHALF_1,24,8), (uc_dstart)),	\
+	__GBI_STATIC_COMMAND(\
+		_SHIFTL(G_LOAD_UCODE,24,8) |				\
+		_SHIFTL((int)(uc_dsize)-1,0,16), (uc_start))
 
 #define	gSPLoadUcode(pkt, uc_start, uc_dstart)				\
         gSPLoadUcodeEx((pkt), (uc_start), (uc_dstart), SP_UCODE_DATA_SIZE)
@@ -2446,15 +2686,13 @@ typedef union {
 	Gfx *_g = (Gfx *)(pkt);						\
 	_g->words.w0 = _SHIFTL(G_DMA_IO,24,8)|_SHIFTL((flag),23,1)|	\
 	  _SHIFTL((dmem)/8,13,10)|_SHIFTL((size)-1,0,12);		\
-	_g->words.w1 = (unsigned int)(dram);				\
+	_g->words.w1 = __GBI_DYNAMIC_WORD(dram);				\
 }
 
 #define	gsSPDma_io(flag, dmem, dram, size)				\
-{{									\
-	_SHIFTL(G_DMA_IO,24,8)|_SHIFTL((flag),23,1)|			\
-	_SHIFTL((dmem)/8,13,10)|_SHIFTL((size)-1,0,12),			\
-	(unsigned int)(dram)						\
-}}
+	__GBI_STATIC_COMMAND(\
+		_SHIFTL(G_DMA_IO,24,8)|_SHIFTL((flag),23,1)|		\
+		_SHIFTL((dmem)/8,13,10)|_SHIFTL((size)-1,0,12), (dram))
 
 #define	gSPDmaRead(pkt,dmem,dram,size)	gSPDma_io((pkt),0,(dmem),(dram),(size))
 #define	gsSPDmaRead(dmem,dram,size)	gsSPDma_io(0,(dmem),(dram),(size))
@@ -3026,7 +3264,7 @@ typedef union {
 									\
 	_g->words.w0 = _SHIFTL(cmd, 24, 8) | _SHIFTL(fmt, 21, 3) |	\
 		       _SHIFTL(siz, 19, 2) | _SHIFTL((width)-1, 0, 12);	\
-	_g->words.w1 = (unsigned int)(i);				\
+	_g->words.w1 = __GBI_DYNAMIC_WORD(i);				\
 }
 
 #ifdef GAMECUBE
@@ -3037,12 +3275,10 @@ typedef union {
 	(unsigned int)(i)						\
 }}
 #else
-//TODO
 #define	gsSetImage(cmd, fmt, siz, width, i)				\
-{{									\
-	_SHIFTL(cmd, 24, 8) | _SHIFTL(fmt, 21, 3) |			\
-	_SHIFTL(siz, 19, 2) | _SHIFTL((width)-1, 0, 12),		\
-}}
+	__GBI_STATIC_COMMAND(\
+		_SHIFTL(cmd, 24, 8) | _SHIFTL(fmt, 21, 3) |		\
+		_SHIFTL(siz, 19, 2) | _SHIFTL((width)-1, 0, 12), (i))
 #endif
 
 #define	gDPSetColorImage(pkt, f, s, w, i)	gSetImage(pkt, G_SETCIMG, f, s, w, i)

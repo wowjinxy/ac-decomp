@@ -114,7 +114,7 @@ static void* audioproc(void* param) {
     AIRegisterDMACallback(&AudioSync);
     AIStartDMA();
 
-    #ifdef GAMECUBE
+#ifdef GAMECUBE
     //TODO
     while (TRUE) {
         OSMessage msg;
@@ -148,7 +148,9 @@ static void* audioproc(void* param) {
                 break;
         }
     }
-    #endif
+#elif defined(LIBPORPOISE_PORT)
+    return NULL;
+#endif
 }
 
 static BOOL priority_set = FALSE;

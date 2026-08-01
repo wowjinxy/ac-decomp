@@ -69,10 +69,11 @@ JSUList<JUTException::JUTExMapFile> JUTException::sMapFileList(false);
 JUTException* JUTException::create(JUTDirectPrint* directPrint) {
     if (sErrorManager == nullptr) {
         #ifdef GAMECUBE
-        //TODO
         sErrorManager = new (JKRGetSystemHeap(), 0) JUTException(directPrint);
-        sErrorManager->resume();
+        #else
+        sErrorManager = new JUTException(directPrint);
         #endif
+        sErrorManager->resume();
     }
     return sErrorManager;
 }

@@ -71,4 +71,7 @@ if config_path.exists():
         for asset in module.get("extract", []):
             process_asset(asset)
     
-    open("custom_assets_done.txt", 'a').close()
+    # Refresh the Meson custom-target stamp even when it already exists.
+    # Opening an existing file in append mode does not update its mtime on
+    # Windows, which makes every incremental Ninja invocation rebuild assets.
+    Path("custom_assets_done.txt").touch()

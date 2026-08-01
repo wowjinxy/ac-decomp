@@ -48,6 +48,18 @@ void JFWSystem::firstInit() {
     DVDInit();
     rootHeap = JKRExpHeap::createRoot(CSetUpParam::maxStdHeaps, false);
     systemHeap = JKRExpHeap::create(CSetUpParam::sysHeapSize, rootHeap, false);
+    #ifndef GAMECUBE
+    if (systemHeap == nullptr && rootHeap != nullptr) {
+        // Native class layouts can be larger than their 32-bit console
+        // counterparts. Retry an all-remaining-memory request using the
+        // parent heap's actual capacity instead of a console-sized estimate.
+        u32 available = rootHeap->getTotalFreeSize();
+        if (available > 0x10) {
+            u32 hostHeapSize = ALIGN_PREV(available - 0x10, 0x10);
+            systemHeap = JKRExpHeap::create(hostHeapSize, rootHeap, false);
+        }
+    }
+    #endif
 }
 
 void JFWSystem::init() {
@@ -69,23 +81,33 @@ void JFWSystem::init() {
     JUTException::create(directPrint);
     systemFont = new JUTResFont(CSetUpParam::systemFontRes, nullptr);
     debugPrint = JUTDbPrint::start(nullptr, nullptr);
-    debugPrint->changeFont(systemFont);
+    if (systemFont != nullptr && systemFont->isValid()) {
+        debugPrint->changeFont(systemFont);
+    }
     systemConsoleManager = JUTConsoleManager::createManager(nullptr);
     systemConsole = JUTConsole::create(60, 200, nullptr);
-    systemConsole->setFont(systemFont);
+    if (systemConsole != nullptr) {
+        if (systemFont != nullptr && systemFont->isValid()) {
+            systemConsole->setFont(systemFont);
 
-    if (CSetUpParam::renderMode->efbHeight < 300) {
-        systemConsole->setFontSize(systemFont->getWidth() * 0.85f, systemFont->getHeight() * 0.5f);
-        systemConsole->setPosition(20, 25);
-    } else {
-        systemConsole->setFontSize(systemFont->getWidth() * 0.85f, systemFont->getHeight());
-        systemConsole->setPosition(20, 50);
+            if (CSetUpParam::renderMode->efbHeight < 300) {
+                systemConsole->setFontSize(systemFont->getWidth() * 0.85f, systemFont->getHeight() * 0.5f);
+            } else {
+                systemConsole->setFontSize(systemFont->getWidth() * 0.85f, systemFont->getHeight());
+            }
+        }
+
+        if (CSetUpParam::renderMode->efbHeight < 300) {
+            systemConsole->setPosition(20, 25);
+        } else {
+            systemConsole->setPosition(20, 50);
+        }
+        systemConsole->setHeight(25);
+        systemConsole->setVisible(false);
+        systemConsole->setOutput(JUTConsole::OUTPUT_OSREPORT | JUTConsole::OUTPUT_CONSOLE);
+        JUTSetReportConsole(systemConsole);
+        JUTSetWarningConsole(systemConsole);
     }
-    systemConsole->setHeight(25);
-    systemConsole->setVisible(false);
-    systemConsole->setOutput(JUTConsole::OUTPUT_OSREPORT | JUTConsole::OUTPUT_CONSOLE);
-    JUTSetReportConsole(systemConsole);
-    JUTSetWarningConsole(systemConsole);
     void* mem = systemHeap->alloc(CSetUpParam::exConsoleBufferSize, 4);
     JUTException::createConsole(mem, CSetUpParam::exConsoleBufferSize);
 }

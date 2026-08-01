@@ -1691,6 +1691,9 @@ int Sound_Make_HVC(s32 count, s16* v) {
     DUMMY_ACTIVE[6] = 0;
     DUMMY_ACTIVE[7] = 0;
     DUMMY_ACTIVE[8] = 0;
+#ifdef LIBPORPOISE_PORT
+    return count;
+#endif
 }
 
 s16 sound_loop_buffer[0x2000];

@@ -12,6 +12,12 @@ static void aNPC_dma_cloth_data(ACTOR* actorx) {
             mSc_background_dmacopy_controller(&cloth->texture_bank);
             mSc_background_dmacopy_controller(&cloth->palette_bank);
             if (cloth->texture_bank.state == 0 && cloth->palette_bank.state == 0) {
+#ifdef LIBPORPOISE_PORT
+                OSReadBigEndian16Array(
+                    (u16*)cloth->palette_bank.ram_start,
+                    cloth->palette_bank.ram_start,
+                    aNPC_CLOTH_PAL_SIZE / sizeof(u16));
+#endif
                 cloth->dma_flag = FALSE;
             }
         }
@@ -39,6 +45,12 @@ static void aNPC_dma_cloth_tex_data_fg(aNPC_cloth_c* cloth) {
 
 static void aNPC_dma_cloth_pal_data_fg(aNPC_cloth_c* cloth) {
     _JW_GetResourceAram(aNPC_getP_cloth_pal_rom(cloth), (u8*)cloth->palette_bank.ram_start, aNPC_CLOTH_PAL_SIZE);
+#ifdef LIBPORPOISE_PORT
+    OSReadBigEndian16Array(
+        (u16*)cloth->palette_bank.ram_start,
+        cloth->palette_bank.ram_start,
+        aNPC_CLOTH_PAL_SIZE / sizeof(u16));
+#endif
     DCStoreRangeNoSync(cloth->palette_bank.ram_start, aNPC_CLOTH_PAL_SIZE);
 }
 

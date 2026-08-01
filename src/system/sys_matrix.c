@@ -535,6 +535,22 @@ void Matrix_softcv3_load(s_xyz* src, f32 x, f32 y, f32 z) {
 }
 
 UltraMtx* _MtxF_to_Mtx(MtxF* src, UltraMtx* dest) {
+#ifdef LIBPORPOISE_PORT
+    const f32* values = &src->xx;
+    u32* integer_words = (u32*)&dest->m[0][0];
+    u32* fraction_words = (u32*)&dest->m[2][0];
+
+    /* UltraMtx stores two logical fixed-point components in each 32-bit
+     * command word.  Pack by value so the wire layout is independent of the
+     * host's halfword byte order. */
+    for (int pair = 0; pair < 8; ++pair) {
+        const s32 first = (s32)(values[pair * 2] * 65536.0f);
+        const s32 second = (s32)(values[pair * 2 + 1] * 65536.0f);
+        integer_words[pair] = ((u32)first & 0xFFFF0000) | (((u32)second >> 16) & 0xFFFF);
+        fraction_words[pair] = ((u32)first << 16) | ((u32)second & 0xFFFF);
+    }
+    return dest;
+#else
     int fp;
     u16* m1 = (u16*)&dest->m[0][0];
     u16* m2 = (u16*)&dest->m[2][0];
@@ -603,6 +619,7 @@ UltraMtx* _MtxF_to_Mtx(MtxF* src, UltraMtx* dest) {
     m1[15] = (fp >> 0x10);
     m2[15] = fp & 0xFFFF;
     return dest;
+#endif
 }
 
 UltraMtx* _Matrix_to_Mtx(UltraMtx* dest) {
@@ -676,6 +693,18 @@ void Matrix_copy_MtxF(MtxF* dest, MtxF* src) {
 }
 
 void Matrix_MtxtoMtxF(UltraMtx* src, MtxF* dest) {
+#ifdef LIBPORPOISE_PORT
+    const u32* integer_words = (const u32*)&src->m[0][0];
+    const u32* fraction_words = (const u32*)&src->m[2][0];
+    f32* values = &dest->xx;
+
+    for (int element = 0; element < 16; ++element) {
+        const int shift = (element & 1) == 0 ? 16 : 0;
+        const s16 integer_part = (s16)(integer_words[element >> 1] >> shift);
+        const u16 fraction_part = (u16)(fraction_words[element >> 1] >> shift);
+        values[element] = (f32)integer_part + (f32)fraction_part * (1.0f / 65536.0f);
+    }
+#else
     u16* m1 = (u16*)&src->m[0][0];
     u16* m2 = (u16*)&src->m[2][0];
 
@@ -695,6 +724,7 @@ void Matrix_MtxtoMtxF(UltraMtx* src, MtxF* dest) {
     dest->yw = ((m1[13] << 0x10) | m2[13]) * (1 / (f64)0x10000);
     dest->zw = ((m1[14] << 0x10) | m2[14]) * (1 / (f64)0x10000);
     dest->ww = ((m1[15] << 0x10) | m2[15]) * (1 / (f64)0x10000);
+#endif
 }
 
 void Matrix_reverse(MtxF* curm) {
@@ -895,6 +925,17 @@ void Matrix_RotateVector(s16 angle, xyz_t* axis, u8 mode) {
 }
 
 void suMtxMakeTS(UltraMtx* mtx, f32 scaleX, f32 scaleY, f32 scaleZ, f32 translateX, f32 translateY, f32 translateZ) {
+#ifdef LIBPORPOISE_PORT
+    MtxF host = { 0 };
+    host.xx = scaleX;
+    host.yy = scaleY;
+    host.zz = scaleZ;
+    host.xw = translateX;
+    host.yw = translateY;
+    host.zw = translateZ;
+    host.ww = 1.0f;
+    _MtxF_to_Mtx(&host, mtx);
+#else
     struct {
         s16 intPart[4][4];
         u16 fracPart[4][4];
@@ -933,11 +974,36 @@ void suMtxMakeTS(UltraMtx* mtx, f32 scaleX, f32 scaleY, f32 scaleZ, f32 translat
     mu->intPart[3][2] = ((u32)fp >> 16) & 0xFFFF;
     mu->intPart[3][3] = 1;
     mtx->m[3][3] = (u32)fp << 16;
+#endif
 }
 
 // S(RxRyRz)T where S is a scale matrix, Rx/Ry/Rz are rotations about the x/y/z axes, and T is a translation
 void suMtxMakeSRT(UltraMtx* mtx, f32 scaleX, f32 scaleY, f32 scaleZ, s16 rotX, s16 rotY, s16 rotZ, f32 translateX,
                   f32 translateY, f32 translateZ) {
+#ifdef LIBPORPOISE_PORT
+    f32 sinX = sin_s(rotX);
+    f32 sinY = sin_s(rotY);
+    f32 sinZ = sin_s(rotZ);
+    f32 cosX = cos_s(rotX);
+    f32 cosY = cos_s(rotY);
+    f32 cosZ = cos_s(rotZ);
+    MtxF host = { 0 };
+
+    host.xx = cosY * cosZ * scaleX;
+    host.yx = cosY * sinZ * scaleX;
+    host.zx = -sinY * scaleX;
+    host.xy = ((sinX * sinY * cosZ) - (cosX * sinZ)) * scaleY;
+    host.yy = ((sinX * sinY * sinZ) + (cosX * cosZ)) * scaleY;
+    host.zy = sinX * cosY * scaleY;
+    host.xz = ((cosX * sinY * cosZ) + (sinX * sinZ)) * scaleZ;
+    host.yz = ((cosX * sinY * sinZ) - (sinX * cosZ)) * scaleZ;
+    host.zz = cosX * cosY * scaleZ;
+    host.xw = translateX;
+    host.yw = translateY;
+    host.zw = translateZ;
+    host.ww = 1.0f;
+    _MtxF_to_Mtx(&host, mtx);
+#else
     int fp;
     struct {
         s16 intPart[4][4];
@@ -1002,11 +1068,36 @@ void suMtxMakeSRT(UltraMtx* mtx, f32 scaleX, f32 scaleY, f32 scaleZ, s16 rotX, s
     mu->fracPart[0][3] = mu->fracPart[1][3] = mu->fracPart[2][3] = 0;
     mu->intPart[3][3] = 1;
     mu->fracPart[3][3] = 0;
+#endif
 }
 
 // S(RzRxRy)T where S is a scale matrix, Rx/Ry/Rz are rotations, and T is a translation
 void suMtxMakeSRT_ZXY(UltraMtx* mtx, f32 scaleX, f32 scaleY, f32 scaleZ, s16 rotX, s16 rotY, s16 rotZ, f32 translateX,
                       f32 translateY, f32 translateZ) {
+#ifdef LIBPORPOISE_PORT
+    f32 sinX = sin_s(rotX);
+    f32 sinY = sin_s(rotY);
+    f32 sinZ = sin_s(rotZ);
+    f32 cosX = cos_s(rotX);
+    f32 cosY = cos_s(rotY);
+    f32 cosZ = cos_s(rotZ);
+    MtxF host = { 0 };
+
+    host.xx = ((cosY * cosZ) + (sinX * sinY * sinZ)) * scaleX;
+    host.yx = cosX * sinZ * scaleX;
+    host.zx = (-(sinY * cosZ) + (sinX * cosY * sinZ)) * scaleX;
+    host.xy = (-(cosY * sinZ) + (sinX * sinY * cosZ)) * scaleY;
+    host.yy = cosX * cosZ * scaleY;
+    host.zy = ((sinY * sinZ) + (sinX * cosY * cosZ)) * scaleY;
+    host.xz = cosX * sinY * scaleZ;
+    host.yz = -sinX * scaleZ;
+    host.zz = cosX * cosY * scaleZ;
+    host.xw = translateX;
+    host.yw = translateY;
+    host.zw = translateZ;
+    host.ww = 1.0f;
+    _MtxF_to_Mtx(&host, mtx);
+#else
     int fp;
     struct {
         s16 intPart[4][4];
@@ -1071,4 +1162,5 @@ void suMtxMakeSRT_ZXY(UltraMtx* mtx, f32 scaleX, f32 scaleY, f32 scaleZ, s16 rot
     mu->fracPart[0][3] = mu->fracPart[1][3] = mu->fracPart[2][3] = 0;
     mu->intPart[3][3] = 1;
     mu->fracPart[3][3] = 0;
+#endif
 }

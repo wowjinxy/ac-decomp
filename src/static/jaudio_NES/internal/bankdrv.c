@@ -141,7 +141,13 @@ Vmap_* Bank_GetPercVmap(Perc_* perc, u8 keyIdx, u8 vel)
  */
 int Bank_GetVoiceMap(Voice_* voice, u16 id)
 {
+#ifdef LIBPORPOISE_PORT
+	(void)voice;
+	(void)id;
+	return 0;
+#else
 	// UNUSED FUNCTION
+#endif
 }
 
 /*

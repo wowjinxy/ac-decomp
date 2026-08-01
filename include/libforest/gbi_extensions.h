@@ -219,6 +219,371 @@ extern "C" {
 #define COMBINER_TEV_GET_Ac1(words)((words.w0 >>  3) & 7)
 #define COMBINER_TEV_GET_Ad1(words)((words.w0 >>  0) & 7)
 
+#ifdef LIBPORPOISE_PORT
+/* Little-endian host views of the canonical 32-bit display-list words. */
+typedef struct {
+    u32 c1 : 5;
+    u32 a1 : 4;
+    u32 Ac0 : 3;
+    u32 Aa0 : 3;
+    u32 c0 : 5;
+    u32 a0 : 4;
+    u32 cmd : 8;
+
+    u32 Ad1 : 3;
+    u32 Ab1 : 3;
+    u32 d1 : 3;
+    u32 Ad0 : 3;
+    u32 Ab0 : 3;
+    u32 d0 : 3;
+    u32 Ac1 : 3;
+    u32 Aa1 : 3;
+    u32 b1 : 4;
+    u32 b0 : 4;
+} Gsetcombine_new;
+
+typedef struct {
+    u32 Ad1 : 3;
+    u32 Ac1 : 3;
+    u32 Ab1 : 3;
+    u32 Aa1 : 3;
+    u32 Ad0 : 3;
+    u32 Ac0 : 3;
+    u32 Ab0 : 3;
+    u32 Aa0 : 3;
+    u32 cmd : 8;
+
+    u32 d1 : 4;
+    u32 c1 : 4;
+    u32 b1 : 4;
+    u32 a1 : 4;
+    u32 d0 : 4;
+    u32 c0 : 4;
+    u32 b0 : 4;
+    u32 a0 : 4;
+} Gsetcombine_tev;
+
+typedef struct {
+    u32 lower0 : 16;
+    u32 upper0 : 8;
+    u32 cmd : 8;
+    u32 lower1 : 16;
+    u32 upper1 : 16;
+} Gsetcombine_raw;
+
+typedef struct {
+    u32 yl : 12;
+    u32 xl : 12;
+    u32 cmd : 8;
+    u32 yh : 12;
+    u32 xh : 12;
+    u32 tile : 3;
+    u32 pad1 : 5;
+    u32 pad2;
+    u32 t : 16;
+    u32 s : 16;
+    u32 pad3;
+    u32 dtdy : 16;
+    u32 dsdx : 16;
+} Gtexrect2;
+
+typedef struct {
+    u32 shift_t : 4;
+    u32 shift_s : 4;
+    u32 wrap_t : 2;
+    u32 wrap_s : 2;
+    u32 tlut_name : 4;
+    u32 tile : 3;
+    u32 pad0 : 1;
+    u32 dol_fmt : 4;
+    u32 cmd : 8;
+    u32 pad1;
+} Gsettile_dolphin;
+
+typedef struct {
+    u32 slen : 10;
+    u32 sl : 14;
+    u32 cmd : 8;
+    u32 tlen : 10;
+    u32 tl : 14;
+    u32 tile : 3;
+    u32 pad : 4;
+    u32 isDolphin : 1;
+} Gsettilesize_Dolphin;
+
+typedef struct {
+    u32 wd : 10;
+    u32 ht : 8;
+    u32 isDolphin : 1;
+    u32 siz : 2;
+    u32 fmt : 3;
+    u32 cmd : 8;
+    u32 imgaddr;
+} Gsetimg2;
+
+typedef union {
+    Gsetimg setimg;
+    Gsetimg2 setimg2;
+} Gsetimg_new;
+
+typedef struct {
+    u32 count : 14;
+    u32 pad1 : 2;
+    u32 tlut_name : 4;
+    u32 pad0 : 2;
+    u32 type : 2;
+    u32 cmd : 8;
+    u32 tlut_addr;
+} Gloadtlut_dolphin;
+
+typedef struct {
+    u32 on : 8;
+    u32 tile : 3;
+    u32 level : 3;
+    u32 pad : 2;
+    u32 xparam : 8;
+    u32 cmd : 8;
+    u32 t : 16;
+    u32 s : 16;
+} Gtexture_internal;
+
+typedef struct {
+    u32 offset : 16;
+    u32 index : 8;
+    u32 cmd : 8;
+    u32 data;
+} Gmoveword;
+
+typedef struct {
+    u32 index : 8;
+    u32 offset : 8;
+    u32 length : 8;
+    u32 cmd : 8;
+    u32 data;
+} Gmovemem;
+
+typedef struct Gsettexedgealpha {
+    u32 unused0 : 24;
+    u32 cmd : 8;
+    u32 tex_edge_alpha : 8;
+    u32 unused1 : 24;
+} Gsettexedgealpha;
+
+typedef struct {
+    u32 y0frac : 2;
+    u32 y0 : 10;
+    u32 x0frac : 2;
+    u32 x0 : 10;
+    u32 cmd : 8;
+    u32 y1frac : 2;
+    u32 y1 : 10;
+    u32 x1frac : 2;
+    u32 x1 : 10;
+    u32 pad : 8;
+} Gscissor;
+
+typedef Gscissor Gfillrect2;
+
+typedef struct Gnoop {
+    u32 param0 : 16;
+    u32 tag : 8;
+    u32 cmd : 8;
+    u32 param1;
+} Gnoop;
+
+typedef struct Gmtx {
+    u32 type : 8;
+    u32 pad : 8;
+    u32 par : 8;
+    u32 cmd : 8;
+    u32 addr;
+} Gmtx;
+
+typedef struct Gvtx {
+    u32 vn : 8;
+    u32 pad1 : 4;
+    u32 n : 8;
+    u32 pad0 : 4;
+    u32 cmd : 8;
+    u32 addr;
+} Gvtx;
+
+typedef struct Gline3D_new {
+    u32 wd : 8;
+    u32 v1 : 8;
+    u32 v0 : 8;
+    u32 cmd : 8;
+    u32 pad;
+} Gline3D_new;
+
+typedef struct Gtri1 {
+    u32 v2 : 8;
+    u32 v1 : 8;
+    u32 v0 : 8;
+    u32 cmd : 8;
+    u32 pad;
+} Gtri1;
+
+typedef struct Gtri2 {
+    u32 t0v2 : 8;
+    u32 t0v1 : 8;
+    u32 t0v0 : 8;
+    u32 cmd : 8;
+    u32 t1v2 : 8;
+    u32 t1v1 : 8;
+    u32 t1v0 : 8;
+    u32 pad : 8;
+} Gtri2;
+
+typedef struct Gtrin_independ {
+    u32 f1v2_1 : 2;
+    u32 f2v0 : 5;
+    u32 f2v1 : 5;
+    u32 f2v2 : 5;
+    u32 count : 7;
+    u32 cmd : 8;
+    u32 is7bit : 1;
+    u32 pad : 3;
+    u32 f0v0 : 5;
+    u32 f0v1 : 5;
+    u32 f0v2 : 5;
+    u32 f1v0 : 5;
+    u32 f1v1 : 5;
+    u32 f1v2_0 : 3;
+} Gtrin_independ;
+
+typedef struct Gtrin {
+    u32 f1v2_1 : 2;
+    u32 f2v0 : 5;
+    u32 f2v1 : 5;
+    u32 f2v2 : 5;
+    u32 f3v0 : 5;
+    u32 f3v1 : 5;
+    u32 f3v2 : 5;
+    u32 is7bit : 1;
+    u32 pad : 3;
+    u32 f0v0 : 5;
+    u32 f0v1 : 5;
+    u32 f0v2 : 5;
+    u32 f1v0 : 5;
+    u32 f1v1 : 5;
+    u32 f1v2_0 : 3;
+} Gtrin;
+
+typedef struct Gtrin_7b {
+    u32 f1v1_1 : 4;
+    u32 f1v2 : 7;
+    u32 f2v0 : 7;
+    u32 f2v1 : 7;
+    u32 f2v2 : 7;
+    u32 is7bit : 1;
+    u32 f0v0 : 7;
+    u32 f0v1 : 7;
+    u32 f0v2 : 7;
+    u32 f1v0 : 7;
+    u32 f1v1_0 : 3;
+} Gtrin_7b;
+
+typedef struct Gquad_independ {
+    u32 f1v1_1 : 2;
+    u32 f1v2 : 5;
+    u32 f1v3 : 5;
+    u32 unused : 5;
+    u32 count : 7;
+    u32 cmd : 8;
+    u32 is7bit : 1;
+    u32 pad : 3;
+    u32 f0v0 : 5;
+    u32 f0v1 : 5;
+    u32 f0v2 : 5;
+    u32 f0v3 : 5;
+    u32 f1v0 : 5;
+    u32 f1v1_0 : 3;
+} Gquad_independ;
+
+typedef struct Gquad {
+    u32 f1v1_1 : 2;
+    u32 f1v2 : 5;
+    u32 f1v3 : 5;
+    u32 f2v0 : 5;
+    u32 f2v1 : 5;
+    u32 f2v2 : 5;
+    u32 f2v3 : 5;
+    u32 is7bit : 1;
+    u32 pad : 3;
+    u32 f0v0 : 5;
+    u32 f0v1 : 5;
+    u32 f0v2 : 5;
+    u32 f0v3 : 5;
+    u32 f1v0 : 5;
+    u32 f1v1_0 : 3;
+} Gquad;
+
+typedef struct Gquad_7b {
+    u32 pad : 4;
+    u32 f1v0_0 : 3;
+    u32 f1v0_1 : 4;
+    u32 f1v1 : 7;
+    u32 f1v2 : 7;
+    u32 f1v3 : 7;
+    u32 is7bit : 1;
+    u32 pad0 : 3;
+    u32 f0v0 : 7;
+    u32 f0v1 : 7;
+    u32 f0v2 : 7;
+    u32 f0v3 : 7;
+} Gquad_7b;
+
+typedef struct Gquad0 {
+    u32 v2 : 8;
+    u32 v1 : 8;
+    u32 v0 : 8;
+    u32 cmd : 8;
+    u32 v3 : 8;
+    u32 pad : 24;
+} Gquad0;
+
+typedef struct Gculldl {
+    u32 vstart : 16;
+    u32 pad0 : 8;
+    u32 cmd : 8;
+    u32 vend : 16;
+    u32 pad1 : 16;
+} Gculldl;
+
+typedef struct Gspecial1 {
+    u32 param0 : 16;
+    u32 mode : 8;
+    u32 cmd : 8;
+    u32 param1;
+} Gspecial1;
+
+typedef struct {
+    u32 len : 8;
+    u32 sft : 8;
+    u32 pad0 : 8;
+    u32 cmd : 8;
+    u32 data;
+} Gsetothermode_dolphin;
+
+__GBI_STATIC_ASSERT(sizeof(Gsetcombine_new) == 8);
+__GBI_STATIC_ASSERT(sizeof(Gsetcombine_tev) == 8);
+__GBI_STATIC_ASSERT(sizeof(Gtexrect2) == 24);
+__GBI_STATIC_ASSERT(sizeof(Gsettile_dolphin) == 8);
+__GBI_STATIC_ASSERT(sizeof(Gsettilesize_Dolphin) == 8);
+__GBI_STATIC_ASSERT(sizeof(Gsetimg2) == 8);
+__GBI_STATIC_ASSERT(sizeof(Gloadtlut_dolphin) == 8);
+__GBI_STATIC_ASSERT(sizeof(Gtexture_internal) == 8);
+__GBI_STATIC_ASSERT(sizeof(Gmoveword) == 8);
+__GBI_STATIC_ASSERT(sizeof(Gmovemem) == 8);
+__GBI_STATIC_ASSERT(sizeof(Gscissor) == 8);
+__GBI_STATIC_ASSERT(sizeof(Gnoop) == 8);
+__GBI_STATIC_ASSERT(sizeof(Gmtx) == 8);
+__GBI_STATIC_ASSERT(sizeof(Gvtx) == 8);
+__GBI_STATIC_ASSERT(sizeof(Gtrin) == 8);
+__GBI_STATIC_ASSERT(sizeof(Gquad) == 8);
+__GBI_STATIC_ASSERT(sizeof(Gsetothermode_dolphin) == 8);
+#else
 typedef struct {
     unsigned int cmd:8;
     unsigned int a0:4;
@@ -602,6 +967,7 @@ typedef struct {
 		u32		len:8;
 		unsigned int	data:32;
 } Gsetothermode_dolphin;
+#endif
 
 typedef struct {
     unsigned char col[3];
@@ -636,13 +1002,13 @@ typedef struct {
 do { \
   Gfx* _g = (Gfx*)(pkt); \
   _g->words.w0 = (u32)(_SHIFTL(cmd, 24, 8) | _SHIFTL(tag, 16, 8) | _SHIFTL(param, 0, 16)); \
-  _g->words.w1 = (u32)(extra); \
+  _g->words.w1 = __GBI_DYNAMIC_WORD(extra); \
 } while(0)
 
 #define gsDPParam2(cmd, tag, param, extra) \
-{{ \
-	_SHIFTL(cmd, 24, 8) | _SHIFTL(tag, 16, 8) | _SHIFTL(param, 0, 16), extra \
-}}
+	__GBI_STATIC_COMMAND(\
+		_SHIFTL(cmd, 24, 8) | _SHIFTL(tag, 16, 8) |\
+		_SHIFTL(param, 0, 16), (extra))
 
 #define gDPNoOpTag2(tag, param, extra) gDPParam2(G_NOOP, tag, param, extra)
 #define gsDPNoOpTag2(tag, param, extra) gsDPParam2(G_NOOP, tag, param, extra)
@@ -685,7 +1051,7 @@ do { \
 do { \
     Gfx* _g = (Gfx*)(pkt); \
     _g->words.w0 = _SHIFTL(G_LOADTLUT, 24, 8) | _SHIFTL(G_TLUT_DOLPHIN, 22, 2) | _SHIFTL(name, 16, 4) | _SHIFTL(unk, 14, 2) | _SHIFTL(count, 0, 14); \
-    _g->words.w1 = (unsigned int)addr; \
+    _g->words.w1 = __GBI_DYNAMIC_WORD(addr); \
 } while (0)
 
 #ifdef GAMECUBE
@@ -694,11 +1060,11 @@ do { \
     _SHIFTL(G_LOADTLUT, 24, 8) | _SHIFTL(G_TLUT_DOLPHIN, 22, 2) | _SHIFTL(name, 16, 4) | _SHIFTL(unk, 14, 2) | _SHIFTL(count, 0, 14), (unsigned int)addr \
 }}
 #else
-//TODO
 #define gsDPLoadTLUT_Dolphin(name, count, unk, addr) \
-{{ \
-    _SHIFTL(G_LOADTLUT, 24, 8) | _SHIFTL(G_TLUT_DOLPHIN, 22, 2) | _SHIFTL(name, 16, 4) | _SHIFTL(unk, 14, 2) | _SHIFTL(count, 0, 14) \
-}}
+	__GBI_STATIC_COMMAND(\
+		_SHIFTL(G_LOADTLUT, 24, 8) | _SHIFTL(G_TLUT_DOLPHIN, 22, 2) |\
+		_SHIFTL(name, 16, 4) | _SHIFTL(unk, 14, 2) |\
+		_SHIFTL(count, 0, 14), (addr))
 #endif
 
 #ifdef GAMECUBE
@@ -708,12 +1074,11 @@ do { \
         _SHIFTL((h/4)-1, 10, 8) | _SHIFTL((w-1), 0, 10), (unsigned int)img \
 }}
 #else
-//TODO
 #define gsDPSetTextureImage_Dolphin(fmt, siz, w, h, img) \
-{{ \
-    _SHIFTL(G_SETTIMG, 24, 8) | _SHIFTL(fmt, 21, 3) | _SHIFTL(siz, 19, 2) | _SHIFTL(1, 18, 1) | \
-        _SHIFTL((h/4)-1, 10, 8) | _SHIFTL((w-1), 0, 10) \
-}}
+	__GBI_STATIC_COMMAND(\
+		_SHIFTL(G_SETTIMG, 24, 8) | _SHIFTL(fmt, 21, 3) |\
+		_SHIFTL(siz, 19, 2) | _SHIFTL(1, 18, 1) |\
+		_SHIFTL((h/4)-1, 10, 8) | _SHIFTL((w-1), 0, 10), (img))
 #endif
 
 #define gsDPSetTile_Dolphin(d_fmt, tile, tlut_name, wrap_s, wrap_t, shift_s, shift_t) \
@@ -728,7 +1093,7 @@ do { \
     Gfx* _gfx = (Gfx*)(pkt); \
     _gfx->words.w0 = _SHIFTL(G_SETTIMG, 24, 8) | _SHIFTL(fmt, 21, 3) | _SHIFTL(siz, 19, 2) | _SHIFTL(1, 18, 1) | \
         _SHIFTL((h/4)-1, 10, 8) | _SHIFTL((w-1), 0, 10); \
-    _gfx->words.w1 = (unsigned int)img; \
+    _gfx->words.w1 = __GBI_DYNAMIC_WORD(img); \
 }}
 
 #define gDPSetTile_Dolphin(pkt, d_fmt, tile, tlut_name, wrap_s, wrap_t, shift_s, shift_t) \
@@ -936,7 +1301,11 @@ do { \
 
 /* Macro for calling GC formatted display lists from N64 lists */
 #define gGXCallDisplayList(pkt, dl, nbytes) gDma1p(pkt, G_DL, dl, nbytes, G_DL_GXDL)
+#ifdef GAMECUBE
 #define gsGXCallDisplayList(dl, nbytes) gsDma1p(pkt, G_DL, dl, nbytes, G_DL_GXDL)
+#else
+#define gsGXCallDisplayList(dl, nbytes) gsDma1p(G_DL, dl, nbytes, G_DL_GXDL)
+#endif
 
 // clang-format on
 

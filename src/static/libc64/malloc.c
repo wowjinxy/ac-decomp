@@ -26,6 +26,25 @@ extern void GetFreeArena(size_t* max, size_t* free, size_t* alloc)
     #ifdef GAMECUBE
     //TODO
     __osGetFreeArena(&malloc_arena, max, free, alloc);
+    #elif defined(LIBPORPOISE_PORT)
+    u32 max32 = 0;
+    u32 free32 = 0;
+    u32 alloc32 = 0;
+
+    __osGetFreeArena(&malloc_arena,
+                     max != NULL ? &max32 : NULL,
+                     free != NULL ? &free32 : NULL,
+                     alloc != NULL ? &alloc32 : NULL);
+
+    if (max != NULL) {
+        *max = max32;
+    }
+    if (free != NULL) {
+        *free = free32;
+    }
+    if (alloc != NULL) {
+        *alloc = alloc32;
+    }
     #endif
 }
 #ifdef GAMECUBE
@@ -37,6 +56,8 @@ extern void MallocInit(void* start, size_t size)
     #ifdef GAMECUBE
     //TODO
     __osMallocInit(&malloc_arena, start, size);
+    #elif defined(LIBPORPOISE_PORT)
+    __osMallocInit(&malloc_arena, (u8*)start, (s32)size);
     #endif
 }
 

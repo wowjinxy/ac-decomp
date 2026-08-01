@@ -2,13 +2,58 @@
 
 #include "boot.h"
 #include "terminal.h"
+#ifdef LIBPORPOISE_PORT
+#include "dolphin/os/OSHostAddress.h"
+#include <stdint.h>
+#endif
 #ifdef GAMECUBE
 #include "MSL_C/w_math.h"
 #else
 #include <math.h>
 #endif
 
-u32 emu64::seg2k0(u32 segadr) {
+emu64_addr_t emu64::seg2k0(u32 segadr) {
+#ifdef LIBPORPOISE_PORT
+    emu64_addr_t resolved;
+
+    /* libPorpoise tokens are an explicit transport for native pointers that
+     * cannot fit in a display-list word.  Decoding is deliberately
+     * non-destructive; the command which consumes the pointer owns release. */
+    if (__OSHostIsAddressToken(segadr)) {
+        void* pointer = __OSHostDecodeAddress(segadr);
+        if (pointer == nullptr) {
+            this->Printf0("Invalid or stale host address token %08x\n", segadr);
+            this->panic("Invalid host address token.", __FILE__, __LINE__);
+            this->abnormal_addresses++;
+            return 0;
+        }
+        return (emu64_addr_t)(uintptr_t)pointer;
+    }
+
+    if ((segadr >> 28) == 0) {
+        if (segadr < 0x03000000) {
+            void* pointer = __OSHostDecodeAddress(segadr);
+            resolved = (emu64_addr_t)(uintptr_t)pointer;
+        } else {
+            const u32 segment = (segadr >> 24) & 0xF;
+            resolved = this->segments[segment] + (segadr & 0xFFFFFF);
+        }
+        this->resolved_addresses++;
+    } else {
+        void* pointer = __OSHostDecodeAddress(segadr);
+        /* A low-address host executable can place link-time display-list
+         * targets outside emulated RAM.  Such pointers are already valid
+         * 32-bit values and therefore need no token-table entry. */
+        resolved = pointer != nullptr ? (emu64_addr_t)(uintptr_t)pointer : (emu64_addr_t)segadr;
+    }
+
+    if (resolved == 0 && segadr != 0) {
+        this->Printf0("Invalid address %08x\n", segadr);
+        this->panic("Invalid address.", __FILE__, __LINE__);
+        this->abnormal_addresses++;
+    }
+    return resolved;
+#else
     u32 k0;
 
     if ((segadr >> 28) == 0) {
@@ -31,6 +76,7 @@ u32 emu64::seg2k0(u32 segadr) {
     }
 
     return k0;
+#endif
 }
 
 /* @unused void guMtxXFMWF(MtxP, float, float, float, float, float, float*, float*, float*, float*) */
@@ -168,6 +214,26 @@ void guMtxNormalize(Mtx mtx) {
 
 /* TODO: UltraMtx -> N64Mtx, Mtx -> UltraMtx */
 void N64Mtx_to_DOLMtx(const UltraMtx* n64, MtxP gc) {
+#ifdef LIBPORPOISE_PORT
+    const u32* fixed = (const u32*)&n64->m[0][0];
+    const u32* frac = (const u32*)&n64->m[2][0];
+
+    /* UltraMtx is a fixed 64-byte wire layout: each word holds two logical
+     * big-endian halfwords.  Extract by value so host byte order cannot swap
+     * the two matrix elements within every word. */
+    for (int row = 0; row < 3; ++row) {
+        for (int column = 0; column < 4; ++column) {
+            /* Transpose N64 row vectors into GX's column-vector matrix. */
+            const int element = column * 4 + row;
+            const u32 integer_word = fixed[element >> 1];
+            const u32 fraction_word = frac[element >> 1];
+            const int shift = (element & 1) == 0 ? 16 : 0;
+            const s16 integer_part = (s16)(integer_word >> shift);
+            const u16 fraction_part = (u16)(fraction_word >> shift);
+            gc[row][column] = (f32)integer_part + (f32)fraction_part * (1.0f / 65536.0f);
+        }
+    }
+#else
     s16* fixed = ((s16*)n64) + 0;
     u16* frac = ((u16*)n64) + 16;
     int i;
@@ -180,6 +246,7 @@ void N64Mtx_to_DOLMtx(const UltraMtx* n64, MtxP gc) {
         fixed += 4;
         frac += 4;
     }
+#endif
 }
 
 /* @unused my_guMtxL2F(MtxP, const N64Mtx*) */

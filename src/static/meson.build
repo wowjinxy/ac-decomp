@@ -20,3 +20,11 @@ boot_srcs = files(
     'nintendo_hi_0.c',
     'version.c'
 )
+
+if build_target != 'gc'
+    boot_srcs += files(
+        'GBA2/JoyBoot.c',
+        'foresta_host_compat.c',
+        'foresta_native_module.c',
+    )
+endif

@@ -8,6 +8,9 @@
 #include "ac_t_umbrella.h"
 #include "ac_snowman.h"
 #include "ac_uki.h"
+#ifdef LIBPORPOISE_PORT
+#include "dolphin/os/OSHostEndian.h"
+#endif
 
 extern cKF_Animation_R_c cKF_ba_r_ply_1_wait1;
 extern cKF_Animation_R_c cKF_ba_r_ply_1_walk1;
@@ -1111,10 +1114,19 @@ static int Player_Pallet_bank_ID[] = { -1, -1 };
 
 extern void mPlib_Object_Exchange_keep_new_PlayerPallet(GAME_PLAY* play, int bank_idx, int bank) {
     u32 pal = mPlib_Get_UsePalletRom_p();
-
-    Player_Pallet_bank_ID[bank_idx] =
+    int bank_no =
         bank + mPlib_Object_Exchange_keep_new(play, ACTOR_OBJ_BANK_15, pal, mNW_PALETTE_SIZE,
                                               mPlib_Check_PlayerClothInAram(Now_Private->cloth.idx));
+
+    Player_Pallet_bank_ID[bank_idx] = bank_no;
+#ifdef LIBPORPOISE_PORT
+    if (mPlib_Check_PlayerClothInAram(Now_Private->cloth.idx) && bank_no >= 0 &&
+        play->object_exchange.banks[bank_no].bank_id > 0) {
+        u16* palette = (u16*)play->object_exchange.banks[bank_no].ram_start;
+        OSReadBigEndian16Array(
+            palette, palette, mNW_PALETTE_SIZE / sizeof(u16));
+    }
+#endif
 }
 
 extern int mPlib_Check_PlayerClothInAram(int idx) {
@@ -1219,6 +1231,12 @@ extern void mPlib_change_player_cloth(GAME* game, u16 cloth_idx) {
 
         if (mPlib_Check_PlayerClothInAram(idx)) {
             _JW_GetResourceAram(player_pallet_rom_p, (u8*)player_pallet_p, mNW_PALETTE_SIZE);
+#ifdef LIBPORPOISE_PORT
+            OSReadBigEndian16Array(
+                player_pallet_p,
+                player_pallet_p,
+                mNW_PALETTE_SIZE / sizeof(u16));
+#endif
         } else {
             bcopy((u16*)player_pallet_rom_p, player_pallet_p, mNW_PALETTE_SIZE);
         }
@@ -1236,6 +1254,12 @@ extern void mPlib_change_player_face_pallet(GAME* game) {
 
         if (player_face_pallet_p != NULL && player_face_pallet_rom_p != 0) {
             _JW_GetResourceAram(player_face_pallet_rom_p, (u8*)player_face_pallet_p, mNW_PALETTE_SIZE);
+#ifdef LIBPORPOISE_PORT
+            OSReadBigEndian16Array(
+                player_face_pallet_p,
+                player_face_pallet_p,
+                mNW_PALETTE_SIZE / sizeof(u16));
+#endif
             DCStoreRangeNoSync(player_face_pallet_p, mNW_PALETTE_SIZE);
         }
     }
@@ -1319,6 +1343,10 @@ extern void mPlib_Load_PlayerTexAndPallet(void* tex_p, void* pal_p, int idx) {
         if (mPlib_Check_PlayerClothInAram(idx)) {
             _JW_GetResourceAram(tex_rom_p, (u8*)tex_p, mNW_DESIGN_TEX_SIZE);
             _JW_GetResourceAram(pal_rom_p, (u8*)pal_p, mNW_PALETTE_SIZE);
+#ifdef LIBPORPOISE_PORT
+            OSReadBigEndian16Array(
+                pal_p, pal_p, mNW_PALETTE_SIZE / sizeof(u16));
+#endif
         } else {
             bcopy((u8*)tex_rom_p, tex_p, mNW_DESIGN_TEX_SIZE);
             bcopy((u16*)pal_rom_p, pal_p, mNW_PALETTE_SIZE);

@@ -15,6 +15,10 @@ void JUTXfb::clearIndex() {
 
 void JUTXfb::common_init(int xfbNum) {
     mBufferNum = xfbNum;
+    for (int i = 0; i < 3; i++) {
+        mBuffer[i] = nullptr;
+        mXfbAllocated[i] = false;
+    }
     clearIndex();
     mSDrawingFlag = 99;
 }

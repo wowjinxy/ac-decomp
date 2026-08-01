@@ -2,7 +2,11 @@
 #define MATH_H
 
 #include "types.h"
+#ifdef GAMECUBE
 #include "MSL_C/w_math.h"
+#else
+#include <math.h>
+#endif
 
 #ifdef __cplusplus
 extern "C" {
@@ -15,6 +19,7 @@ extern "C" {
 #define F_SQRT2 ((f32)SQRT2)
 #define F_SQRT2_DIV2 (0.707106f)
 
+#ifdef GAMECUBE
 #define SQRTF(f) (__frsqrte(f))
 
 extern double sin(double deg);
@@ -33,6 +38,9 @@ inline float cosf(float x) {
 }
 
 extern double ceil(double);
+#else
+#define SQRTF(f) sqrtf(f)
+#endif
 
 #ifdef __cplusplus
 }

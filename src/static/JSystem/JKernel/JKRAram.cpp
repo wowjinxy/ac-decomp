@@ -7,6 +7,80 @@
 #include "JSystem/JSystem.h"
 #include "_mem.h"
 
+#ifndef GAMECUBE
+#include <dolphin/os/OSHostAddress.h>
+
+namespace {
+
+bool hostCopyAramToMainRam(u32 sourceAddress, void* destination, u32 length) {
+    constexpr u32 scratchSize = 4096;
+
+    if (length == 0) {
+        return true;
+    }
+    if (destination == nullptr || length > 0xffffffe0UL) {
+        return false;
+    }
+
+    const u32 dmaLength = ALIGN_NEXT(length, 32);
+    const u32 aramSize = ARGetSize();
+    if (!JKR_ISALIGNED32(sourceAddress) || sourceAddress > aramSize ||
+        dmaLength > aramSize - sourceAddress) {
+        return false;
+    }
+
+    /* Most JKR callers already provide a DMA-aligned buffer and size.  Send
+     * those transfers directly instead of allocating an equally large second
+     * buffer from the deliberately small GameCube system heap. */
+    if (((uintptr_t)destination & (ARQ_DMA_ALIGNMENT - 1U)) == 0 &&
+        length == dmaLength) {
+        const u32 destinationToken = __OSHostEncodeAddress(destination);
+        if (destinationToken == 0) {
+            return false;
+        }
+        const ARDMAResult result = ARStartDMAEx(
+            ARAM_DIR_ARAM_TO_MRAM,
+            destinationToken,
+            sourceAddress,
+            dmaLength);
+        __OSHostReleaseAddress(destinationToken);
+        return result == AR_DMA_RESULT_SUCCESS;
+    }
+
+    /* Preserve exact caller bounds for the uncommon unaligned case.  DMA in
+     * fixed-size aligned chunks, copying only the requested bytes from the
+     * final padded chunk.  This keeps memory use bounded and independent of
+     * the emulated title's heap pressure. */
+    alignas(32) u8 scratch[scratchSize];
+    const u32 scratchToken = __OSHostEncodeAddress(scratch);
+    if (scratchToken == 0) {
+        return false;
+    }
+
+    u32 copied = 0;
+    while (copied < length) {
+        const u32 requested = MIN(length - copied, scratchSize);
+        const u32 transferLength = ALIGN_NEXT(requested, ARQ_DMA_ALIGNMENT);
+        const ARDMAResult result = ARStartDMAEx(
+            ARAM_DIR_ARAM_TO_MRAM,
+            scratchToken,
+            sourceAddress + copied,
+            transferLength);
+        if (result != AR_DMA_RESULT_SUCCESS) {
+            __OSHostReleaseAddress(scratchToken);
+            return false;
+        }
+        memcpy(reinterpret_cast<u8*>(destination) + copied, scratch, requested);
+        copied += requested;
+    }
+
+    __OSHostReleaseAddress(scratchToken);
+    return true;
+}
+
+} // namespace
+#endif
+
 JSUList<JKRAMCommand> JKRAram::sAramCommandList;
 JKRAram* JKRAram::sAramObject;
 u32 JKRAram::sSZSBufferSize = 0x400;
@@ -15,9 +89,10 @@ JKRAram* JKRAram::create(u32 aram_audio_buffer_size, u32 aram_audio_graph_size, 
                          s32 piece_priority) {
     if (!sAramObject) {
         #ifdef GAMECUBE
-        //TODO
         sAramObject =
             new (JKRGetSystemHeap(), 0) JKRAram(aram_audio_buffer_size, aram_audio_graph_size, piece_priority);
+        #else
+        sAramObject = new JKRAram(aram_audio_buffer_size, aram_audio_graph_size, piece_priority);
         #endif
     }
 
@@ -40,8 +115,6 @@ JKRAram::JKRAram(u32 bufSize, u32 graphSize, s32 priority) : JKRThread(0x4000, 0
     u32 aramBase = ARInit(mStackArray, ARRAY_COUNT(mStackArray));
     ARQInit();
 
-    #ifdef GAMECUBE
-    //TODO: missign apis, memory stuff
     u32 aramSize = ARGetSize();
     mAudioMemorySize = bufSize;
     if (graphSize == 0xffffffff) {
@@ -58,10 +131,13 @@ JKRAram::JKRAram(u32 bufSize, u32 graphSize, s32 priority) : JKRThread(0x4000, 0
     if (mUserMemorySize != 0) { // ternary?
         mUserMemoryPtr = ARAlloc(mUserMemorySize);
     } else {
-        mUserMemoryPtr = nullptr;
+        mUserMemoryPtr = 0;
     }
 
+    #ifdef GAMECUBE
     mAramHeap = new (JKRHeap::getSystemHeap(), 0) JKRAramHeap(mGraphMemoryPtr, mGraphMemorySize);
+    #else
+    mAramHeap = new JKRAramHeap(mGraphMemoryPtr, mGraphMemorySize);
     #endif
 }
 
@@ -111,7 +187,7 @@ bool JKRAram::checkOkAddress(u8* addr, u32 size, JKRAramBlock* block, u32 blockS
 void JKRAram::changeGroupIdIfNeed(u8* data, int groupId) {
     JKRHeap* currentHeap = JKRGetCurrentHeap();
     if (currentHeap->getHeapType() == 'EXPH' && groupId >= 0) {
-        JKRExpHeap::CMemBlock* block = (JKRExpHeap::CMemBlock*)(data + -0x10);
+        JKRExpHeap::CMemBlock* block = JKRExpHeap::CMemBlock::getBlock(data);
         block->newGroupId(groupId);
     }
 }
@@ -205,17 +281,30 @@ u8* JKRAram::aramToMainRam(u32 address, u8* buf, u32 srcSize, JKRExpandSwitch ex
 
     checkOkAddress(buf, address, nullptr, 0);
 
+#ifdef GAMECUBE
     u32 expandSize;
+#else
+    u32 expandSize = 0;
+#endif
     if (expandSwitch == EXPAND_SWITCH_DECOMPRESS) {
+#ifdef GAMECUBE
         u8 buffer[64];
-        #ifdef GAMECUBE
-        //TODO: Memory stuff
         u8* bufPtr = (u8*)ALIGN_NEXT((u32)buffer, 32);
         JKRAramPcs(1, address, (u32)bufPtr, sizeof(buffer) / 2,
                    nullptr); // probably change sizeof(buffer) / 2 to 32
         compression = JKRCheckCompressed(bufPtr);
         expandSize = JKRDecompExpandSize(bufPtr);
-        #endif
+#else
+        alignas(32) u8 buffer[32] = {};
+        const u32 headerSize = srcSize == 0 ? sizeof(buffer) : MIN(srcSize, sizeof(buffer));
+        if (!hostCopyAramToMainRam(address, buffer, headerSize)) {
+            return nullptr;
+        }
+        compression = JKRCheckCompressed(buffer);
+        if (compression != JKRCOMPRESSION_NONE) {
+            expandSize = JKRDecompExpandSize(buffer);
+        }
+#endif
     }
 
     if (compression == JKRCOMPRESSION_YAZ0) // SZS
@@ -223,13 +312,26 @@ u8* JKRAram::aramToMainRam(u32 address, u8* buf, u32 srcSize, JKRExpandSwitch ex
         if (p5 != 0 && p5 < expandSize)
             expandSize = p5;
 
+        #ifndef GAMECUBE
+        const bool allocatedBuffer = buf == nullptr;
+        #endif
         if (buf == nullptr)
             buf = (u8*)JKRAllocFromHeap(heap, expandSize, 32);
         if (buf == nullptr)
             return nullptr;
         else {
             changeGroupIdIfNeed(buf, id);
+#ifdef GAMECUBE
             JKRDecompressFromAramToMainRam(address, buf, srcSize, expandSize, 0);
+#else
+            const int result = JKRDecompressFromAramToMainRam(address, buf, srcSize, expandSize, 0);
+            if (result != 0) {
+                if (allocatedBuffer) {
+                    JKRFreeToHeap(heap, buf);
+                }
+                return nullptr;
+            }
+#endif
             if (pSize) {
                 *pSize = expandSize;
             }
@@ -241,10 +343,14 @@ u8* JKRAram::aramToMainRam(u32 address, u8* buf, u32 srcSize, JKRExpandSwitch ex
         if (szpSpace == nullptr) {
             return nullptr;
         } else {
-            #ifdef GAMECUBE
-            //TODO: Memory
+#ifdef GAMECUBE
             JKRAramPcs(1, address, (u32)szpSpace, srcSize, nullptr);
-            #endif
+#else
+            if (!hostCopyAramToMainRam(address, szpSpace, srcSize)) {
+                JKRFreeToHeap(heap, szpSpace);
+                return nullptr;
+            }
+#endif
             if (p5 != 0 && p5 < expandSize)
                 expandSize = p5;
 
@@ -265,16 +371,25 @@ u8* JKRAram::aramToMainRam(u32 address, u8* buf, u32 srcSize, JKRExpandSwitch ex
         }
     } else // Not compressed or ASR
     {
+#ifndef GAMECUBE
+        const bool allocatedBuffer = buf == nullptr;
+#endif
         if (buf == nullptr)
             buf = (u8*)JKRAllocFromHeap(heap, srcSize, 32);
         if (buf == nullptr) {
             return nullptr;
         } else {
             changeGroupIdIfNeed(buf, id);
-            #ifdef GAMECUBE
-            //TODO
+#ifdef GAMECUBE
             JKRAramPcs(1, address, (u32)buf, srcSize, nullptr);
-            #endif
+#else
+            if (!hostCopyAramToMainRam(address, buf, srcSize)) {
+                if (allocatedBuffer) {
+                    JKRFreeToHeap(heap, buf);
+                }
+                return nullptr;
+            }
+#endif
             if (pSize != nullptr) {
                 *pSize = srcSize;
             }
@@ -358,14 +473,23 @@ int JKRDecompressFromAramToMainRam(u32 src, void* dst, u32 srcLength, u32 dstLen
     readCount = 0;
     maxDest = dstLength;
 
+#ifdef GAMECUBE
     decompSZS_subroutine(firstSrcData(), (u8*)dst);
+#else
+    u8* first = firstSrcData();
+    const int result = first != nullptr ? decompSZS_subroutine(first, (u8*)dst) : -1;
+#endif
     JKRFree(szpBuf);
 
     if (refBuf) {
         JKRFree(refBuf);
     }
 
+#ifdef GAMECUBE
     return 0;
+#else
+    return result;
+#endif
 }
 
 int decompSZS_subroutine(u8* src, u8* dest) {
@@ -377,8 +501,8 @@ int decompSZS_subroutine(u8* src, u8* dest) {
         return -1;
     }
 
-    SYaz0Header* header = (SYaz0Header*)src;
-    endPtr = dest + (header->length - fileOffset);
+    const u32 expandSize = JKRDecompExpandSize(src);
+    endPtr = dest + (expandSize - fileOffset);
     if (endPtr > dest + maxDest) {
         endPtr = dest + maxDest;
     }
@@ -388,6 +512,11 @@ int decompSZS_subroutine(u8* src, u8* dest) {
         if (validBitCount == 0) {
             if ((src > srcLimit) && transLeft) {
                 src = nextSrcData(src);
+#ifndef GAMECUBE
+                if (src == nullptr) {
+                    return -1;
+                }
+#endif
             }
             currCodeByte = *src;
             validBitCount = 8;
@@ -480,10 +609,13 @@ static u8* firstSrcData() {
     u32 maxSize = (szpEnd - szpBuf);
     u32 transSize = MIN(transLeft, maxSize);
 
-    #ifdef GAMECUBE
-    //TODO Memory
+#ifdef GAMECUBE
     JKRAramPcs(1, srcAddress + srcOffset, (u32)buf, ALIGN_NEXT(transSize, 32), nullptr);
-    #endif
+#else
+    if (!hostCopyAramToMainRam(srcAddress + srcOffset, buf, transSize)) {
+        return nullptr;
+    }
+#endif
 
     srcOffset += transSize;
     transLeft -= transSize;
@@ -505,10 +637,13 @@ u8* nextSrcData(u8* current) {
         transSize = transLeft;
     JUT_ASSERT(transSize > 0);
 
-    #ifdef GAMECUBE
-    //TODO Memory
+#ifdef GAMECUBE
     JKRAramPcs(1, (u32)(srcAddress + srcOffset), ((u32)dest + left), ALIGN_NEXT(transSize, 0x20), nullptr);
-    #endif
+#else
+    if (!hostCopyAramToMainRam(srcAddress + srcOffset, dest + left, transSize)) {
+        return nullptr;
+    }
+#endif
     srcOffset += transSize;
     transLeft -= transSize;
 

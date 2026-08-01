@@ -4,6 +4,11 @@
 #include "JSystem/JUtility/JUTConsole.h"
 #include "JSystem/JMacro.h"
 
+#ifndef GAMECUBE
+#include <stdint.h>
+#include <new>
+#endif
+
 static u32 whatdo;
 static u32 whatdo2;
 static u32 DBfoundSize;
@@ -13,30 +18,35 @@ static JKRExpHeap::CMemBlock* DBnewFreeBlock;
 static JKRExpHeap::CMemBlock* DBnewUsedBlock;
 
 JKRExpHeap* JKRExpHeap::createRoot(int maxHeaps, bool errorFlag) {
-    #ifdef GAMECUBE
-    JKRExpHeap* heap = nullptr;
+    JKRExpHeap* heap = static_cast<JKRExpHeap*>(sRootHeap);
     if (!sRootHeap) {
         void* memory;
         u32 memorySize;
-        initArena((char**)&memory, &memorySize, maxHeaps);
-        u8* start = (u8*)memory + ALIGN_NEXT(sizeof(JKRExpHeap), 0x10);
-        u32 alignedSize = memorySize - ALIGN_NEXT(sizeof(JKRExpHeap), 0x10);
+        if (!initArena((char**)&memory, &memorySize, maxHeaps)) {
+            return nullptr;
+        }
+
+        const u32 heapObjectSize = ALIGN_NEXT(sizeof(JKRExpHeap), 0x10);
+        if (memorySize <= heapObjectSize) {
+            return nullptr;
+        }
+
+        u8* start = static_cast<u8*>(memory) + heapObjectSize;
+        u32 alignedSize = memorySize - heapObjectSize;
         heap = new (memory) JKRExpHeap(start, alignedSize, nullptr, errorFlag);
         sRootHeap = heap;
     }
     heap->_6E = true;
     return heap;
-    #else
-    //TODO
-    return nullptr;
-    #endif
 }
 
 JKRExpHeap* JKRExpHeap::create(u32 size, JKRHeap* parent, bool errorFlag) {
-    #ifdef GAMECUBE
     JKRExpHeap* newHeap;
     if (!parent) {
         parent = sRootHeap;
+    }
+    if (!parent) {
+        return nullptr;
     }
 
     u32 alignedSize = ALIGN_PREV(size, 0x10);
@@ -45,11 +55,11 @@ JKRExpHeap* JKRExpHeap::create(u32 size, JKRHeap* parent, bool errorFlag) {
         return nullptr;
 
     u8* memory = (u8*)JKRAllocFromHeap(parent, alignedSize, 0x10);
-    u8* dataPtr = memory + expHeapSize;
     if (!memory) {
         return nullptr;
     }
-    if ((int)(alignedSize - expHeapSize) < 0x10) {
+    u8* dataPtr = memory + expHeapSize;
+    if (alignedSize - expHeapSize < sizeof(CMemBlock)) {
         JKRFree(memory);
         return nullptr;
     }
@@ -61,42 +71,40 @@ JKRExpHeap* JKRExpHeap::create(u32 size, JKRHeap* parent, bool errorFlag) {
     };
     newHeap->_6E = false;
     return newHeap;
-    #else
-    //TODO
-    return nullptr;
-    #endif
 }
 
 JKRExpHeap* JKRExpHeap::create(void* ptr, u32 size, JKRHeap* parent, bool errorFlag) {
-    #ifdef GAMECUBE
-    JKRHeap* parent2;
+    if (!ptr) {
+        return nullptr;
+    }
+
+    JKRHeap* parent2 = parent;
     if (parent == nullptr) {
+        if (!sRootHeap) {
+            return nullptr;
+        }
         parent2 = sRootHeap->find(ptr);
         if (!parent2)
             return nullptr;
-    } else {
-        parent2 = parent;
     }
 
-    JKRExpHeap* newHeap = nullptr;
     u32 expHeapSize = ALIGN_NEXT(sizeof(JKRExpHeap), 0x10);
 
     if (size < expHeapSize)
         return nullptr;
 
     void* dataPtr = (u8*)ptr + expHeapSize;
-    u32 alignedSize = ALIGN_PREV((u32)ptr + size - (u32)dataPtr, 0x10);
+    u32 alignedSize = ALIGN_PREV(size - expHeapSize, 0x10);
+    if (alignedSize < sizeof(CMemBlock)) {
+        return nullptr;
+    }
 
-    if (ptr)
-        newHeap = new (ptr) JKRExpHeap(dataPtr, alignedSize, parent2, errorFlag);
+    JKRExpHeap* newHeap = new (ptr) JKRExpHeap(dataPtr, alignedSize, parent2, errorFlag);
 
     newHeap->_6E = true;
     newHeap->_70 = ptr;
     newHeap->_74 = size;
     return newHeap;
-    #else
-    return nullptr;
-    #endif
 }
 
 JKRExpHeap::JKRExpHeap(void* p1, u32 p2, JKRHeap* p3, bool p4) : JKRHeap(p1, p2, p3, p4) {
@@ -104,7 +112,7 @@ JKRExpHeap::JKRExpHeap(void* p1, u32 p2, JKRHeap* p3, bool p4) : JKRHeap(p1, p2,
     mCurrentGroupID = 0xFF;
     mHead = static_cast<CMemBlock*>(p1);
     mTail = mHead;
-    mHead->initiate(nullptr, nullptr, p2 - 0x10, 0, 0);
+    mHead->initiate(nullptr, nullptr, p2 - sizeof(CMemBlock), 0, 0);
     mHeadUsedList = nullptr;
     mTailUsedList = nullptr;
 }
@@ -166,16 +174,21 @@ void* JKRExpHeap::allocFromHead(u32 size, int align) {
     CMemBlock* newUsedBlock;
 
     size = ALIGN_NEXT(size, 4);
-    int foundSize = -1;
+    u32 foundSize = ~static_cast<u32>(0);
     u32 foundOffset = 0;
     CMemBlock* foundBlock = nullptr;
 
     for (CMemBlock* block = mHead; block; block = block->mNext) {
-        u32 offset = ALIGN_PREV(align - 1 + (u32)block->getContent(), align) - (u32)block->getContent();
+        #ifdef GAMECUBE
+        u32 contentAddress = (u32)block->getContent();
+        #else
+        uintptr_t contentAddress = reinterpret_cast<uintptr_t>(block->getContent());
+        #endif
+        u32 offset = static_cast<u32>(ALIGN_PREV(contentAddress + align - 1, align) - contentAddress);
         if (block->mAllocatedSpace < size + offset) {
             continue;
         }
-        if (foundSize <= (u32)block->mAllocatedSpace) {
+        if (foundSize <= static_cast<u32>(block->mAllocatedSpace)) {
             continue;
         }
         foundSize = block->mAllocatedSpace;
@@ -231,7 +244,7 @@ void* JKRExpHeap::allocFromHead(u32 size, int align) {
             CMemBlock* prev = foundBlock->mPrev;
             CMemBlock* next = foundBlock->mNext;
             removeFreeBlock(foundBlock);
-            newUsedBlock = (CMemBlock*)((u32)foundBlock + foundOffset);
+            newUsedBlock = reinterpret_cast<CMemBlock*>(reinterpret_cast<u8*>(foundBlock) + foundOffset);
             newUsedBlock->mAllocatedSpace = foundBlock->mAllocatedSpace - foundOffset;
             newFreeBlock = newUsedBlock->allocFore(size, mCurrentGroupID, (u8)foundOffset, 0, 0);
             if (newFreeBlock) {
@@ -263,14 +276,14 @@ void* JKRExpHeap::allocFromHead(u32 size, int align) {
 
 void* JKRExpHeap::allocFromHead(u32 size) {
     size = ALIGN_NEXT(size, 4);
-    int foundSize = -1;
+    u32 foundSize = ~static_cast<u32>(0);
     CMemBlock* foundBlock = nullptr;
 
     for (CMemBlock* block = mHead; block; block = block->mNext) {
         if (block->mAllocatedSpace < size) {
             continue;
         }
-        if (foundSize <= (u32)block->mAllocatedSpace) { // TODO: figure out if mAllocatedSpace is u32 or not
+        if (foundSize <= static_cast<u32>(block->mAllocatedSpace)) { // TODO: figure out if mAllocatedSpace is u32 or not
 
             continue;
         }
@@ -310,11 +323,20 @@ void* JKRExpHeap::allocFromTail(u32 size, int align) {
     CMemBlock* foundBlock = nullptr;
     CMemBlock* newBlock = nullptr;
     u32 usedSize;
+    #ifdef GAMECUBE
     u32 start;
+    #else
+    uintptr_t start;
+    #endif
 
     for (CMemBlock* block = mTail; block; block = block->mPrev) {
-        start = ALIGN_PREV((u32)block->getContent() + block->mAllocatedSpace - size, align);
-        usedSize = (u32)block->getContent() + block->mAllocatedSpace - start;
+        #ifdef GAMECUBE
+        u32 contentAddress = (u32)block->getContent();
+        #else
+        uintptr_t contentAddress = reinterpret_cast<uintptr_t>(block->getContent());
+        #endif
+        start = ALIGN_PREV(contentAddress + block->mAllocatedSpace - size, align);
+        usedSize = static_cast<u32>(contentAddress + block->mAllocatedSpace - start);
         if (block->mAllocatedSpace >= usedSize) {
             foundBlock = block;
             offset = block->mAllocatedSpace - usedSize;

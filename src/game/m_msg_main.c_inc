@@ -288,6 +288,16 @@ extern void mMsg_Get_BodyParam(u32 table_addr, u32 data_addr, int index, u32* ad
 
     _JW_GetResourceAram(table_addr + aligned_ofs, (u8*)tmp_buff, sizeof(tmp_buff));
 
+#ifdef LIBPORPOISE_PORT
+    {
+        /* Entries are big-endian cumulative end offsets into the byte payload. */
+        u32 start_offset = first_entry ? 0 : OSReadBigEndian32(&tmp_buff[ofs]);
+        u32 end_offset = OSReadBigEndian32(&tmp_buff[ofs + (first_entry ? 0 : 1)]);
+
+        *addr = data_addr + start_offset;
+        *size = end_offset - start_offset;
+    }
+#else
     if (first_entry) {
         *addr = data_addr;
         *size = tmp_buff[ofs];
@@ -295,6 +305,7 @@ extern void mMsg_Get_BodyParam(u32 table_addr, u32 data_addr, int index, u32* ad
         *addr = data_addr + tmp_buff[ofs];
         *size = tmp_buff[ofs + 1] - tmp_buff[ofs];
     }
+#endif
 }
 
 static void mMsg_Get_MsgDataAddressAndSize(int idx, u32* addr, u32* size) {

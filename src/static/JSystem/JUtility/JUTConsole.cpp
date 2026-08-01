@@ -2,6 +2,7 @@
 #include <MSL_C/printf.h>
 #else
 #include <stdio.h>
+#include <new>
 #endif
 
 #include <dolphin/os.h>
@@ -24,18 +25,16 @@ JUTConsole* JUTConsole::create(uint param_0, uint maxLines, JKRHeap* pHeap) {
     JUT_ASSERT(pManager != 0);
 
     u8* buffer = (u8*)JKRAllocFromHeap(pHeap, getObjectSizeFromBufferSize(param_0, maxLines), 0);
+    if (buffer == nullptr) {
+        return nullptr;
+    }
 
-    #ifdef GAMECUBE
-    //TODO
     JUTConsole* newConsole = new (buffer) JUTConsole(param_0, maxLines, true);
     newConsole->mBuf = buffer + sizeof(JUTConsole);
     newConsole->clear();
 
     pManager->appendConsole(newConsole);
     return newConsole;
-    #else
-    return nullptr;
-    #endif
 }
 
 JUTConsole* JUTConsole::create(uint param_0, void* buffer, u32 bufferSize) {
@@ -44,17 +43,12 @@ JUTConsole* JUTConsole::create(uint param_0, void* buffer, u32 bufferSize) {
     JUT_ASSERT(( (u32)buffer & 0x3 ) == 0);
     u32 maxLines = getLineFromObjectSize(bufferSize, param_0);
 
-    #ifdef GAMECUBE
     JUTConsole* newConsole = new (buffer) JUTConsole(param_0, maxLines, false);
     newConsole->mBuf = (u8*)buffer + sizeof(JUTConsole);
     newConsole->clear();
 
     pManager->appendConsole(newConsole);
     return newConsole;
-    #else
-    //TODO
-    return nullptr;
-    #endif
 }
 
 // unused
@@ -355,8 +349,9 @@ JUTConsoleManager* JUTConsoleManager::createManager(JKRHeap* pHeap) {
         pHeap = JKRGetCurrentHeap();
     }
     #ifdef GAMECUBE
-    //TODO
     sManager = new (pHeap, 0) JUTConsoleManager();
+    #else
+    sManager = new JUTConsoleManager();
     #endif
     return sManager;
 }

@@ -22,26 +22,24 @@ JKRAramBlock* JKRAramBlock::allocHead(u32 size, u8 groupID, JKRAramHeap* heap) {
     u32 freeSize = this->mFreeSize - size;
 
     #ifdef GAMECUBE
-    //TODO
     JKRAramBlock* block = new (heap->mHeap, nullptr) JKRAramBlock(address, size, freeSize, groupID, false);
+    #else
+    JKRAramBlock* block = new JKRAramBlock(address, size, freeSize, groupID, false);
+    #endif
     this->mFreeSize = 0;
     this->mLink.mPtrList->insert(this->mLink.mNext, &block->mLink);
     return block;
-    #else
-    return nullptr;
-    #endif
 }
 
 JKRAramBlock* JKRAramBlock::allocTail(u32 size, u8 groupID, JKRAramHeap* heap) {
     u32 address = this->mAddress + this->mSize + this->mFreeSize - size;
 
     #ifdef GAMECUBE
-    //TODO
     JKRAramBlock* block = new (heap->mHeap, nullptr) JKRAramBlock(address, size, 0, groupID, true);
+    #else
+    JKRAramBlock* block = new JKRAramBlock(address, size, 0, groupID, true);
+    #endif
     this->mFreeSize -= size;
     this->mLink.mPtrList->insert(this->mLink.mNext, &block->mLink);
     return block;
-    #else
-    return nullptr;
-    #endif
 }

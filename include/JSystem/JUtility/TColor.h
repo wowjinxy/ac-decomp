@@ -46,7 +46,11 @@ struct TColor : public GXColor {
         return toUInt32();
     }
     u32 toUInt32() const {
+#ifdef LIBPORPOISE_PORT
+        return GXColorToRGBA8(*this);
+#else
         return *(u32*)&r;
+#endif
     }
 
     void set(u8 cR, u8 cG, u8 cB, u8 cA) {
@@ -57,7 +61,11 @@ struct TColor : public GXColor {
     }
 
     void set(u32 u32Color) {
+#ifdef LIBPORPOISE_PORT
+        set(GXColorFromRGBA8(u32Color));
+#else
         *(u32*)&r = u32Color;
+#endif
     }
 
     void set(GXColor gxColor) {

@@ -561,6 +561,10 @@ static s32 memcard_getFreeBlocks(s32 chan, s32* unused_bytes, s32* unused_files)
 static s32 memcard_list(int chan) {
     OSReport("No. Name Co B FileName                         (YYYY/MM/DD hh:mm:ss) IconAddr IFmt ISpd Pm Cp StB Lng Com\n");
     OSReport("%3d %.4s %.2s %d %-32.32s (%04d/%02d/%02d %02d:%02d:%02d) %03x %04x %04x %02x %2d %3d %3d %04x\n");
+#ifdef LIBPORPOISE_PORT
+    (void)chan;
+    return 0;
+#endif
 }
 
 static size_t getBannerSizeFromFormat(u8 format) {
@@ -1597,7 +1601,15 @@ static void select_game() {
 }
 
 extern int famicom_mount_archive_end_check() {
+#ifndef GAMECUBE
+    /* NES emulation is intentionally unavailable in the host build.  The
+     * archive mount is synchronous there, so a failed optional NES archive
+     * lookup still means the mount attempt has finished.  Do not hold the
+     * rest of the game at its startup gate for unsupported NES content. */
+    return famicom_arc != nullptr || famicom_arc_mounting == false;
+#else
     return famicom_arc != nullptr;
+#endif
 }
 
 extern void famicom_mount_archive() {

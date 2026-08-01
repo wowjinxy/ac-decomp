@@ -251,7 +251,18 @@ u16 Jac_BnkVirtualToPhysical(u16 vID)
  */
 u16 Jac_BnkPhysicalToVirtual(u16 bnk)
 {
+#ifdef LIBPORPOISE_PORT
+	if (bnk != 0xffff) {
+		for (u32 vID = 0; vID < 0x100; vID++) {
+			if (BNK_V2P_TABLE[vID] == (s16)bnk) {
+				return (u16)vID;
+			}
+		}
+	}
+	return 0xffff;
+#else
 	// UNUSED FUNCTION
+#endif
 }
 
 /*
@@ -261,7 +272,18 @@ u16 Jac_BnkPhysicalToVirtual(u16 bnk)
  */
 u16 Jac_WsPhysicalToVirtual(u16 ws)
 {
+#ifdef LIBPORPOISE_PORT
+	if (ws != 0xffff) {
+		for (u32 vID = 0; vID < 0x100; vID++) {
+			if (WS_V2P_TABLE[vID] == (s16)ws) {
+				return (u16)vID;
+			}
+		}
+	}
+	return 0xffff;
+#else
 	// UNUSED FUNCTION
+#endif
 }
 
 /*

@@ -24,6 +24,10 @@ extern void* HotStartEntry;
 extern OSTime InitialStartTime;
 extern u8 boot_sound_initializing;
 
+#ifdef LIBPORPOISE_PORT
+extern BOOL RegisterForestaNativeModule(void);
+#endif
+
 typedef void(*HotStartProc)();
 
 #define NMISaveArea (void*)0x811FFFC0

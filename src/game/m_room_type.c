@@ -8,6 +8,9 @@
 #include "game.h"
 #include "m_house.h"
 #include "dolphin/os/OSCache.h"
+#ifdef LIBPORPOISE_PORT
+#include "dolphin/os/OSHostEndian.h"
+#endif
 #include "jsyswrap.h"
 #include "m_player_lib.h"
 
@@ -2119,6 +2122,10 @@ extern void mRmTp_CopyWallData(u8* dst, int wall_no) {
             u32 base_addr = JW_GetAramAddress(RESOURCE_PLAYER_ROOM_WALL);
 
             _JW_GetResourceAram(base_addr + wall_no * 0x1020, dst, 0x1020);
+#ifdef LIBPORPOISE_PORT
+            OSReadBigEndian16Array(
+                (u16*)dst, dst, mNW_PALETTE_SIZE / sizeof(u16));
+#endif
             DCStoreRangeNoSync(dst, mNW_PALETTE_SIZE + 0x1000);
         }
     }
@@ -2148,6 +2155,10 @@ extern void mRmTp_CopyFloorData(u8* dst, int floor_no) {
             u32 base_addr = JW_GetAramAddress(RESOURCE_PLAYER_ROOM_FLOOR);
 
             _JW_GetResourceAram(base_addr + floor_no * 0x2020, dst, 0x2020);
+#ifdef LIBPORPOISE_PORT
+            OSReadBigEndian16Array(
+                (u16*)dst, dst, mNW_PALETTE_SIZE / sizeof(u16));
+#endif
             DCStoreRangeNoSync(dst, mNW_PALETTE_SIZE + 0x2000);
         }
     }

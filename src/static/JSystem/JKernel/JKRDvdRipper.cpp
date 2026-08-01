@@ -8,6 +8,15 @@
 
 #include "JSystem/JKernel/JKRDvdRipper.h"
 
+#ifndef GAMECUBE
+#include <stdint.h>
+
+static u8* alignStackBuffer32(u8* buffer) {
+    const uintptr_t misalignment = reinterpret_cast<uintptr_t>(buffer) & 31;
+    return buffer + ((32 - misalignment) & 31);
+}
+#endif
+
 JSUList<JKRDMCommand> JKRDvdRipper::sDvdAsyncList;
 bool JKRDvdRipper::errorRetry = true;
 
@@ -48,7 +57,11 @@ void* JKRDvdRipper::loadToMainRAM(JKRDvdFile* file, u8* buf, JKRExpandSwitch exp
 
     if (expandSwitch == EXPAND_SWITCH_DECOMPRESS) {
         u8 buffer[64];
+        #ifdef GAMECUBE
         u8* aligned_buf = (u8*)ALIGN_NEXT((u32)buffer, 32);
+        #else
+        u8* aligned_buf = alignStackBuffer32(buffer);
+        #endif
         while (true) {
             if (DVDReadPrio(file->getFileInfo(), aligned_buf, 32, 0, 2) >= 0) {
                 break;
@@ -105,7 +118,11 @@ void* JKRDvdRipper::loadToMainRAM(JKRDvdFile* file, u8* buf, JKRExpandSwitch exp
 
         if (offset != 0) {
             u8 buffer[64];
+            #ifdef GAMECUBE
             u8* aligned_buf = (u8*)ALIGN_NEXT((u32)buffer, 32);
+            #else
+            u8* aligned_buf = alignStackBuffer32(buffer);
+            #endif
             while (true) {
                 if (DVDReadPrio(file->getFileInfo(), aligned_buf, 32, offset, 2) >= 0) {
                     break;
@@ -257,8 +274,8 @@ static int decompSZS_subroutine(u8* src, u8* dest) {
         return -1;
     }
 
-    SZPHeader* header = (SZPHeader*)src;
-    endPtr = dest + (header->decompSize - fileOffset);
+    const u32 expandSize = JKRDecompExpandSize(src);
+    endPtr = dest + (expandSize - fileOffset);
     if (endPtr > dest + maxDest) {
         endPtr = dest + maxDest;
     }

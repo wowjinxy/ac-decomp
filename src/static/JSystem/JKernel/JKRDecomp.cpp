@@ -14,6 +14,8 @@ JKRDecomp* JKRDecomp::create(s32 decompPriority) {
     if (JKRDecomp::sDecompObject == nullptr) {
         #ifdef GAMECUBE
         JKRDecomp::sDecompObject = new (JKRGetSystemHeap(), 0) JKRDecomp(decompPriority);
+        #else
+        JKRDecomp::sDecompObject = new JKRDecomp(decompPriority);
         #endif
     }
 
@@ -76,7 +78,15 @@ JKRDecompCommand* JKRDecomp::prepareCommand(u8* srcBuffer, u8* dstBuffer, u32 sr
 
     return cmd;
     #else
-    return nullptr;
+    JKRDecompCommand* cmd = new JKRDecompCommand();
+
+    cmd->mSrcBuffer = srcBuffer;
+    cmd->mDstBuffer = dstBuffer;
+    cmd->mSrcLength = srcLength;
+    cmd->mSkipCount = skipCount;
+    cmd->mCallback = callback;
+
+    return cmd;
     #endif
 }
 
@@ -199,7 +209,7 @@ void JKRDecomp::decodeSZP(u8* src, u8* dst, u32 srcLength, u32 skipCount) {
 }
 
 void JKRDecomp::decodeSZS(u8* src_buffer, u8* dst_buffer, u32 srcSize, u32 skipCount) {
-    u8* decompEnd = dst_buffer + *(u32*)(src_buffer + 4) - skipCount;
+    const u32 expandSize = JKRDecompExpandSize(src_buffer);
     u8* copyStart;
     s32 copyByteCount;
     s32 chunkBitsLeft = 0;
@@ -207,9 +217,10 @@ void JKRDecomp::decodeSZS(u8* src_buffer, u8* dst_buffer, u32 srcSize, u32 skipC
 
     if (srcSize == 0)
         return;
-    if (skipCount > *(u32*)src_buffer)
+    if (skipCount > expandSize)
         return;
 
+    u8* decompEnd = dst_buffer + expandSize - skipCount;
     u8* curSrcPos = src_buffer + 0x10;
     do {
         if (chunkBitsLeft == 0) {

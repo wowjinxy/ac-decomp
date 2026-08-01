@@ -58,8 +58,12 @@ const char* emu64::segchk(u32 segment) {
     const char str0[] = "anime_4_txt+%4u";
     const char str1[] = "anime_6_model+sizeof(UltraMtx)*%2u";
 
-    u32 partial_addr = seg2k0(segment);
+    emu64_addr_t partial_addr = seg2k0(segment);
+#ifdef LIBPORPOISE_PORT
+    u32 addr = (u32)partial_addr;
+#else
     u32 addr = convert_partial_address(partial_addr);
+#endif
 
     str[0] = '\0';
     if (segment == partial_addr) {

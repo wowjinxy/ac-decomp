@@ -1841,6 +1841,9 @@ s32 Nas_BankOfsToAddr(s32 bank_id, u8* ctrl_p, WaveMedia* wave_media, s32 async)
     // @BUG - this function clearly has no return value
     // it must have been declared with a return value because
     // mwcceppc has prevented r3 as a temp where possible
+#ifdef LIBPORPOISE_PORT
+    return 0;
+#endif
 }
 
 s32 Nas_CheckBgWave(s32 reset_status) {

@@ -9,6 +9,10 @@
 #include "dolphin/mtx.h"
 #include "dolphin/os/OSFastCast.h"
 #include "dolphin/os.h"
+#ifdef LIBPORPOISE_PORT
+#include "dolphin/os/OSHostAddress.h"
+#include <stdint.h>
+#endif
 // #include "va_args.h"
 #include "jsyswrap.h"
 #include "dolphin/base/PPCArch.h"
@@ -36,6 +40,35 @@ static u8 texture_buffer_data[TEX_BUFFER_DATA_SIZE] ATTRIBUTE_ALIGN(32);
 static u8 texture_buffer_bss[TEX_BUFFER_BSS_SIZE] ATTRIBUTE_ALIGN(32);
 
 static tmem_t tmem_map[TMEM_ENTRIES];
+
+static inline u64 emu64_command_value(const Gfx* command) {
+    return ((u64)command->words.w0 << 32) | command->words.w1;
+}
+
+static inline EmuColor emu64_color_from_wire(u32 wire_color) {
+    EmuColor color;
+#ifdef LIBPORPOISE_PORT
+    /* Display-list colors are canonical RGBA words, while GXColor is a
+     * byte-ordered structure in native memory. */
+    color.rgba.r = (u8)(wire_color >> 24);
+    color.rgba.g = (u8)(wire_color >> 16);
+    color.rgba.b = (u8)(wire_color >> 8);
+    color.rgba.a = (u8)wire_color;
+#else
+    color.raw = wire_color;
+#endif
+    return color;
+}
+
+#ifdef LIBPORPOISE_PORT
+static inline void emu64_release_wire_address(u32 address) {
+    if (__OSHostIsAddressToken(address)) {
+        __OSHostReleaseAddress(address);
+    }
+}
+#else
+static inline void emu64_release_wire_address(u32) {}
+#endif
 
 static u32 texture_cache_num = 0;
 static texture_cache_entry_t texture_cache_list[TEXTURE_CACHE_LIST_SIZE];
@@ -353,12 +386,18 @@ extern void emu64_texture_cache_data_entry_set(void* begin, void* end) {
 static texture_cache_t* texture_cache_select(void* addr) {
     int i;
 
-    #ifdef GAMECUBE
+#ifdef GAMECUBE
     //TODO
     if (aflags[AFLAGS_SKIP_TEXTURE_CONV] >= 1 || (addr >= _f_rodata && addr <= _e_data)) {
         return &texture_cache_data;
     }
-    #endif
+#elif defined(LIBPORPOISE_PORT)
+    /* Initialized image-backed inputs have process lifetime, matching the
+     * static resources retained by the original persistent data cache. */
+    if (__OSHostIsFileBackedImageAddress(addr)) {
+        return &texture_cache_data;
+    }
+#endif
 
     for (i = 0; i < texture_cache_data_entry_num; i++) {
         if (addr >= texture_cache_data_entry_tbl[i].start && addr < texture_cache_data_entry_tbl[i].end) {
@@ -400,7 +439,7 @@ static u32 texture_cache_get_heap_size(texture_cache_t* cache) {
 
 static void* texture_cache_alloc(texture_cache_t* cache, u32 size) {
     cache->last_alloc_start = cache->buffer_current;
-    cache->last_alloc_end = (u8*)ALIGN_NEXT((u32)cache->buffer_current + size, 32);
+    cache->last_alloc_end = (u8*)ALIGN_NEXT((emu64_addr_t)cache->buffer_current + size, 32);
 
     if (cache->buffer_pos < cache->last_alloc_end - cache->buffer_start) {
         cache->buffer_pos = cache->last_alloc_end - cache->buffer_start;
@@ -741,7 +780,12 @@ void emu64::printInfo() {
     // Display DL stack %d level.
     this->Printf0("DLスタック表示 %d level\n", this->DL_stack_level);
     for (i = 0; i < this->DL_stack_level; i++) {
-        this->Printf0("%d %08x %08x\n", i, this->DL_stack[i], convert_partial_address(this->DL_stack[i]));
+#ifdef LIBPORPOISE_PORT
+        this->Printf0("%d %p\n", i, (void*)this->DL_stack[i]);
+#else
+        this->Printf0("%d %08x %08x\n", i, (u32)this->DL_stack[i],
+                      convert_partial_address((u32)this->DL_stack[i]));
+#endif
     }
 
     // Display last 16 DLs.
@@ -758,7 +802,11 @@ void emu64::printInfo() {
     // Display segment table.
     this->Printf0("セグメントテーブル表示\n");
     for (i = 0; i < EMU64_NUM_SEGMENTS; i++) {
+#ifdef LIBPORPOISE_PORT
+        this->Printf0("%2d %p\n", i, (void*)(uintptr_t)this->segments[i]);
+#else
         this->Printf0("%2d %08x %08x\n", i, this->segments[i], convert_partial_address(this->segments[i]));
+#endif
     }
 }
 
@@ -830,6 +878,21 @@ void emu64::texconv_tile(u8* addr, u8* converted_addr, unsigned int wd, unsigned
                     if (fmt == G_IM_FMT_RGBA) {
                         unsigned int x_ofs = (blk_x + y_ofs * wd) * sizeof(u16);
                         unsigned int ofs = this->tmem_swap(x_ofs, line_siz);
+#ifdef LIBPORPOISE_PORT
+                        u8* src = addr + ofs;
+
+                        OSWriteBigEndian16(converted_addr + 0,
+                                          rgba5551_to_rgb5a3(OSReadBigEndian16(src + 0)));
+                        OSWriteBigEndian16(converted_addr + 2,
+                                          rgba5551_to_rgb5a3(OSReadBigEndian16(src + 2)));
+
+                        ofs = this->tmem_swap(x_ofs + 4, line_siz);
+                        src = addr + ofs;
+                        OSWriteBigEndian16(converted_addr + 4,
+                                          rgba5551_to_rgb5a3(OSReadBigEndian16(src + 0)));
+                        OSWriteBigEndian16(converted_addr + 6,
+                                          rgba5551_to_rgb5a3(OSReadBigEndian16(src + 2)));
+#else
                         u16* src = (u16*)(addr + ofs);
 
                         *(u16*)(converted_addr + 0) = rgba5551_to_rgb5a3(src[0]);
@@ -839,6 +902,7 @@ void emu64::texconv_tile(u8* addr, u8* converted_addr, unsigned int wd, unsigned
                         src = (u16*)(addr + ofs);
                         *(u16*)(converted_addr + 4) = rgba5551_to_rgb5a3(src[0]);
                         *(u16*)(converted_addr + 6) = rgba5551_to_rgb5a3(src[1]);
+#endif
                     } else if (fmt == G_IM_FMT_IA) {
                         unsigned int x_ofs = (blk_x + y_ofs * wd) * sizeof(u16);
                         unsigned int ofs = this->tmem_swap(x_ofs, line_siz);
@@ -905,7 +969,15 @@ void emu64::texconv_tile(u8* addr, u8* converted_addr, unsigned int wd, unsigned
 
 void emu64::tlutconv_rgba5551(u16* rgba5551_p, u16* rgb5a3_p, unsigned int count) {
     for (unsigned int i = 0; i < count; i++) {
+#ifdef LIBPORPOISE_PORT
+        /* Source palettes compiled as u16 arrays are native scalar values;
+         * the converted table handed to GX is a big-endian wire buffer. */
+        OSWriteBigEndian16(rgb5a3_p, rgba5551_to_rgb5a3(*rgba5551_p));
+        rgba5551_p++;
+        rgb5a3_p++;
+#else
         *rgb5a3_p++ = rgba5551_to_rgb5a3(*rgba5551_p++);
+#endif
     }
 }
 
@@ -984,6 +1056,34 @@ u16* emu64::tlutconv_new(u16* tlut, unsigned int tlut_fmt, unsigned int count) {
 
     return converted_tlut;
 }
+
+#ifdef LIBPORPOISE_PORT
+u16* emu64::tlut_native_to_be_new(u16* tlut, unsigned int count) {
+    if (tlut == nullptr) {
+        return nullptr;
+    }
+
+    texture_cache_t* texture_cache = texture_cache_select(tlut);
+    u16* converted_tlut = (u16*)(*texture_cache->funcs->search)(tlut);
+    if (converted_tlut != nullptr) {
+        return converted_tlut;
+    }
+
+    const u32 len = get_dol_tlut_siz(count);
+    converted_tlut = (u16*)(*texture_cache->funcs->alloc)(texture_cache, len);
+    if (converted_tlut != nullptr) {
+        /* Host-compiled u16 palettes are native scalar values. GX consumes
+         * the resulting TLUT as canonical big-endian bytes. */
+        for (unsigned int i = 0; i < count; ++i) {
+            OSWriteBigEndian16(&converted_tlut[i], tlut[i]);
+        }
+        DCStoreRange(converted_tlut, len);
+        (*texture_cache->funcs->entry)(tlut, converted_tlut);
+    }
+
+    return converted_tlut;
+}
+#endif
 
 void emu64::tlutconv(u16* src_tlut, u16* dst_tlut, unsigned int count, unsigned int tlut_fmt) {
     if (tlut_fmt == EMU64_TLUT_RGBA5551) {
@@ -1435,6 +1535,12 @@ int emu64::combine_tev() {
             GXSetTevAlphaIn(GX_TEVSTAGE1, GX_CA_ZERO, GX_CA_ZERO, GX_CA_ZERO, GX_CA_KONST);
         }
     }
+#ifdef LIBPORPOISE_PORT
+    /* The original callers ignore this legacy return value.  Falling through
+     * a non-void function is undefined on a host compiler and GCC emits an
+     * explicit illegal-instruction trap for that path. */
+    return 0;
+#endif
 }
 
 #define NUM_COMBINER_HIGHLOW_ERRS 10
@@ -1453,7 +1559,7 @@ int emu64::combine_tev() {
 void emu64::combine_manual() {
     static u64 highlow_errs[NUM_COMBINER_HIGHLOW_ERRS];
     static u32 last_highlow;
-    u64 combine_mode = *(u64*)&this->combine_gfx;
+    u64 combine_mode = emu64_command_value(&this->combine_gfx);
 
     switch (combine_mode) {
         case gsDPSetCombineLERPInline(TEXEL0, 0, SHADE, TEXEL0, 0, 0, 0, TEXEL0, SHADE, ENVIRONMENT, PRIMITIVE,
@@ -3259,10 +3365,14 @@ void emu64::dirty_check(int tile, int n_tiles, int do_texture_matrix) {
                     img_addr = tex_info_p->img_addr;
 
                     dol_fmt.raw = cvtN64ToDol(tex_info_p->format, tex_info_p->size);
-                    if (((u32)img_addr & 0x1F) != 0) {
+                    if (((emu64_addr_t)img_addr & 0x1F) != 0) {
                         /* Translation: Texture (%08x) alignment isn't 32 bytes */
+#ifdef LIBPORPOISE_PORT
+                        this->Printf0("テクスチャ(%p)のアライメントが３２バイトになっていません\n", img_addr);
+#else
                         this->Printf0("テクスチャ(%08x)のアライメントが３２バイトになっていません\n", img_addr);
-                        img_addr = (void*)((u32)img_addr & ~0x1F);
+#endif
+                        img_addr = (void*)((emu64_addr_t)img_addr & ~(emu64_addr_t)0x1F);
                     }
 
                     if ((this->geometry_mode & G_TEXTURE_GEN_LINEAR) != 0 &&
@@ -3339,15 +3449,24 @@ void emu64::dl_G_SPNOOP() {
 
 void emu64::dl_G_DL(void) {
     static char s[256];
-    Gfx* gfx = this->gfx_p;
+    const u32 w0 = this->gfx.words.w0;
+    const u32 address = this->gfx.words.w1;
+    const u8 parameter = (u8)(w0 >> 16);
+    const u16 length = (u16)w0;
 
-    this->work_ptr = (void*)this->seg2k0(gfx->dma.addr);
+    this->work_ptr = (void*)this->seg2k0(address);
+    if (this->work_ptr == nullptr) {
+        emu64_release_wire_address(address);
+        this->err_count++;
+        this->end_dl = true;
+        return;
+    }
 
-    switch (gfx->dma.par) {
+    switch (parameter) {
         case G_DL_PUSH:
             if (this->segment_set != false) {
                 this->segment_set = false;
-                sprintf(s, "%s", this->segchk(gfx->dma.addr));
+                sprintf(s, "%s", this->segchk(address));
                 this->Printf0(VT_COL(RED, WHITE) "gsSPDisplayList(%s),\n" VT_RST, s);
                 emu64::warningString[EMU64_WARN_IDX_DL] = s;
                 emu64::warningTime[EMU64_WARN_IDX_DL] = EMU64_WARN_TIME;
@@ -3355,23 +3474,25 @@ void emu64::dl_G_DL(void) {
             }
 
             if (this->DL_stack_level < DL_MAX_STACK_LEVEL) {
-                this->DL_stack[this->DL_stack_level++] = (u32)(this->gfx_p + 1);
+                this->DL_stack[this->DL_stack_level++] = this->gfx_p + 1;
             } else {
                 this->err_count++;
                 this->Printf0("*** DL stack overflow ***\n");
             }
 
-            this->gfx_p = (Gfx*)((int)this->work_ptr - sizeof(Gfx));
+            this->gfx_p = (Gfx*)((u8*)this->work_ptr - sizeof(Gfx));
             break;
         case G_DL_NOPUSH:
-            this->gfx_p = (Gfx*)((u32)this->work_ptr - sizeof(Gfx));
+            this->gfx_p = (Gfx*)((u8*)this->work_ptr - sizeof(Gfx));
             break;
         default:
             if (this->disable_polygons == false) {
-                GXCallDisplayList(this->work_ptr, gfx->dma.len);
+                GXCallDisplayList(this->work_ptr, length);
             }
             break;
     }
+
+    emu64_release_wire_address(address);
 }
 
 void emu64::dl_G_RDPHALF_1(void) {
@@ -3406,6 +3527,7 @@ void emu64::dl_G_TEXRECT() {
 }
 
 void emu64::dl_G_LOAD_UCODE() {
+    const u32 ucode_address = this->gfx.words.w1;
 #ifdef EMU64_DEBUG
     u16 uc_dsize = this->gfx.words.w0 & 0xFFFF;
     if (uc_dsize == 0x7FF) {
@@ -3418,9 +3540,12 @@ void emu64::dl_G_LOAD_UCODE() {
     }
 #endif
 
-    void* k0 = (void*)this->seg2k0(this->gfx.words.w1);
+    void* k0 = (void*)this->seg2k0(ucode_address);
     this->emu64_change_ucode(k0);
     this->load_ucode_calls++;
+    emu64_release_wire_address(ucode_address);
+    emu64_release_wire_address(this->rdpHalf_1);
+    this->rdpHalf_1 = 0;
 }
 
 void emu64::dl_G_ENDDL() {
@@ -3436,12 +3561,35 @@ void emu64::dl_G_ENDDL() {
         this->end_dl = TRUE;
     } else {
         /* subtract one because emulator will add one after processing */
-        this->gfx_p = (Gfx*)this->DL_stack[--this->DL_stack_level] - 1;
+        this->gfx_p = this->DL_stack[--this->DL_stack_level] - 1;
     }
 }
 
 void emu64::dl_G_SETTILE() {
+#ifdef LIBPORPOISE_PORT
+    Gsettile decoded;
+    const u32 w0 = this->gfx.words.w0;
+    const u32 w1 = this->gfx.words.w1;
+    bzero(&decoded, sizeof(decoded));
+    decoded.cmd = (u8)(w0 >> 24);
+    decoded.fmt = (w0 >> 21) & 7;
+    decoded.siz = (w0 >> 19) & 3;
+    decoded.line = (w0 >> 9) & 0x1FF;
+    decoded.tmem = w0 & 0x1FF;
+    decoded.tile = (w1 >> 24) & 7;
+    decoded.palette = (w1 >> 20) & 0xF;
+    decoded.ct = (w1 >> 19) & 1;
+    decoded.mt = (w1 >> 18) & 1;
+    decoded.maskt = (w1 >> 14) & 0xF;
+    decoded.shiftt = (w1 >> 10) & 0xF;
+    decoded.cs = (w1 >> 9) & 1;
+    decoded.ms = (w1 >> 8) & 1;
+    decoded.masks = (w1 >> 4) & 0xF;
+    decoded.shifts = w1 & 0xF;
+    Gsettile* settile = &decoded;
+#else
     Gsettile* settile = (Gsettile*)this->gfx_p;
+#endif
 
 #ifdef EMU64_DEBUG
     if (this->print_commands != false) {
@@ -3508,7 +3656,22 @@ void emu64::dl_G_SETTILE() {
 }
 
 void emu64::dl_G_SETTILE_DOLPHIN() {
+#ifdef LIBPORPOISE_PORT
+    Gsettile_dolphin decoded;
+    const u32 w0 = this->gfx.words.w0;
+    bzero(&decoded, sizeof(decoded));
+    decoded.cmd = (u8)(w0 >> 24);
+    decoded.dol_fmt = (w0 >> 20) & 0xF;
+    decoded.tile = (w0 >> 16) & 7;
+    decoded.tlut_name = (w0 >> 12) & 0xF;
+    decoded.wrap_s = (w0 >> 10) & 3;
+    decoded.wrap_t = (w0 >> 8) & 3;
+    decoded.shift_s = (w0 >> 4) & 0xF;
+    decoded.shift_t = w0 & 0xF;
+    Gsettile_dolphin* settile_dolphin = &decoded;
+#else
     Gsettile_dolphin* settile_dolphin = (Gsettile_dolphin*)this->gfx_p;
+#endif
 
 #ifdef EMU64_DEBUG
     if (this->print_commands != false) {
@@ -3530,7 +3693,11 @@ void emu64::dl_G_SETTILE_DOLPHIN() {
     this->settilesize_dolphin_cmds[settile_dolphin->tile].tlen = EXPAND_HEIGHT(this->now_setimg.setimg2.ht) - 1;
 
     /* Set texture info for use in GC texture object initialization */
+#ifdef LIBPORPOISE_PORT
+    this->texture_info[settile_dolphin->tile].img_addr = this->now_setimg_address;
+#else
     this->texture_info[settile_dolphin->tile].img_addr = (void*)this->now_setimg.setimg2.imgaddr;
+#endif
     this->texture_info[settile_dolphin->tile].format = this->now_setimg.setimg2.fmt;
     this->texture_info[settile_dolphin->tile].size = this->now_setimg.setimg2.siz;
     this->texture_info[settile_dolphin->tile].width = EXPAND_WIDTH(this->now_setimg.setimg2.wd);
@@ -3541,7 +3708,21 @@ void emu64::dl_G_SETTILE_DOLPHIN() {
 }
 
 void emu64::dl_G_LOADTILE() {
-    Gloadtile& loadtile = this->gfx_p->loadtile;
+#ifdef LIBPORPOISE_PORT
+    Gloadtile decoded;
+    const u32 w0 = this->gfx.words.w0;
+    const u32 w1 = this->gfx.words.w1;
+    bzero(&decoded, sizeof(decoded));
+    decoded.cmd = (u8)(w0 >> 24);
+    decoded.sl = (w0 >> 12) & 0xFFF;
+    decoded.tl = w0 & 0xFFF;
+    decoded.tile = (w1 >> 24) & 7;
+    decoded.sh = (w1 >> 12) & 0xFFF;
+    decoded.th = w1 & 0xFFF;
+    Gloadtile* loadtile = &decoded;
+#else
+    Gloadtile* loadtile = &this->gfx_p->loadtile;
+#endif
 
 #ifdef EMU64_DEBUG
     if (this->print_commands) {
@@ -3555,22 +3736,26 @@ void emu64::dl_G_LOADTILE() {
         return;
 
     /* Determine tmem base address */
+#ifdef LIBPORPOISE_PORT
+    u8* dram = (u8*)this->now_setimg_address;
+#else
     u32 dram = this->now_setimg.setimg2.imgaddr;
-    dram += ((loadtile.tl / 4) * EXPAND_WIDTH(this->now_setimg.setimg2.wd) + (loadtile.sl / 4)
+#endif
+    dram += ((loadtile->tl / 4) * EXPAND_WIDTH(this->now_setimg.setimg2.wd) + (loadtile->sl / 4)
              << this->now_setimg.setimg2.siz) /
             2;
 
 #ifdef EMU64_DEBUG
     if (this->print_commands) {
-        this->Printf2("\n [%d %d]-[%d %d] tmem=%d dram=%08x\n", sl, tl, loadtile.sh / 4, loadtile.tl / 4, tmem, dram);
+        this->Printf2("\n [%d %d]-[%d %d] tmem=%d dram=%08x\n", sl, tl, loadtile->sh / 4, loadtile->tl / 4, tmem, dram);
     }
 #endif
 
-    int tmem_idx = this->settile_cmds[loadtile.tile].tmem / 4;
+    int tmem_idx = this->settile_cmds[loadtile->tile].tmem / 4;
 
     /* Copy setup values to tmem */
     tmem_map[tmem_idx].addr = (void*)dram;
-    tmem_map[tmem_idx].loadtile = loadtile;
+    tmem_map[tmem_idx].loadtile = *loadtile;
     tmem_map[tmem_idx].setimg2 = this->now_setimg.setimg2;
 
 #ifdef EMU64_DEBUG
@@ -3582,8 +3767,23 @@ void emu64::dl_G_LOADTILE() {
 
 void emu64::dl_G_LOADBLOCK() {
     int tmem_idx;
+#ifdef LIBPORPOISE_PORT
+    Gloadblock decoded;
+    const u32 w0 = this->gfx.words.w0;
+    const u32 w1 = this->gfx.words.w1;
+    bzero(&decoded, sizeof(decoded));
+    decoded.cmd = (u8)(w0 >> 24);
+    decoded.sl = (w0 >> 12) & 0xFFF;
+    decoded.tl = w0 & 0xFFF;
+    decoded.tile = (w1 >> 24) & 7;
+    decoded.sh = (w1 >> 12) & 0xFFF;
+    decoded.th = w1 & 0xFFF;
+    Gloadblock* loadblock = &decoded;
+    u8* addr;
+#else
     Gloadblock* loadblock = (Gloadblock*)this->gfx_p;
     u32 addr;
+#endif
     int i;
 
 #ifdef EMU64_DEBUG
@@ -3599,7 +3799,11 @@ void emu64::dl_G_LOADBLOCK() {
         return; /* Does not support LOAD commands */
 
     tmem_idx = this->settile_cmds[loadblock->tile].tmem / 4;
+#ifdef LIBPORPOISE_PORT
+    addr = (u8*)this->now_setimg_address;
+#else
     addr = this->now_setimg.setimg2.imgaddr;
+#endif
     for (i = tmem_idx; i < tmem_idx + (loadblock->sh + 1) / 16; i++) {
         tmem_map[i].addr = (void*)addr;
         tmem_map[i].loadblock = *loadblock;
@@ -3613,8 +3817,32 @@ void emu64::dl_G_LOADBLOCK() {
 }
 
 void emu64::dl_G_SETTILESIZE() {
+#ifdef LIBPORPOISE_PORT
+    Gsettilesize decoded;
+    Gsettilesize_Dolphin decoded_dolphin;
+    const u32 w0 = this->gfx.words.w0;
+    const u32 w1 = this->gfx.words.w1;
+    bzero(&decoded, sizeof(decoded));
+    bzero(&decoded_dolphin, sizeof(decoded_dolphin));
+    decoded.cmd = (u8)(w0 >> 24);
+    decoded.sl = (w0 >> 12) & 0xFFF;
+    decoded.tl = w0 & 0xFFF;
+    decoded.tile = (w1 >> 24) & 7;
+    decoded.sh = (w1 >> 12) & 0xFFF;
+    decoded.th = w1 & 0xFFF;
+    decoded_dolphin.cmd = (u8)(w0 >> 24);
+    decoded_dolphin.sl = (w0 >> 10) & 0x3FFF;
+    decoded_dolphin.slen = w0 & 0x3FF;
+    decoded_dolphin.isDolphin = (w1 >> 31) & 1;
+    decoded_dolphin.tile = (w1 >> 24) & 7;
+    decoded_dolphin.tl = (w1 >> 10) & 0x3FFF;
+    decoded_dolphin.tlen = w1 & 0x3FF;
+    Gsettilesize* settilesize = &decoded;
+    Gsettilesize_Dolphin* settilesize_dolphin = &decoded_dolphin;
+#else
     Gsettilesize* settilesize = (Gsettilesize*)this->gfx_p;
     Gsettilesize_Dolphin* settilesize_dolphin = (Gsettilesize_Dolphin*)this->gfx_p;
+#endif
 
     if (settilesize_dolphin->isDolphin) {
 #ifdef EMU64_DEBUG
@@ -3626,7 +3854,7 @@ void emu64::dl_G_SETTILESIZE() {
         }
 #endif
 
-        this->settilesize_dolphin_cmds[settilesize_dolphin->tile] = *(Gsettilesize_Dolphin*)this->gfx_p;
+        this->settilesize_dolphin_cmds[settilesize_dolphin->tile] = *settilesize_dolphin;
     } else { /* Gsettilesize */
         u16 s_len = (((settilesize->sh) - (settilesize->sl)) >> 2) + 1;
         u16 t_len = ((settilesize->th - (settilesize->tl)) >> 2) + 1;
@@ -3657,7 +3885,19 @@ void emu64::dl_G_SETTILESIZE() {
 }
 
 void emu64::dl_G_LOADTLUT() {
+#ifdef LIBPORPOISE_PORT
+    Gloadtlut_dolphin decoded;
+    const u32 w0 = this->gfx.words.w0;
+    bzero(&decoded, sizeof(decoded));
+    decoded.cmd = (u8)(w0 >> 24);
+    decoded.type = (w0 >> 22) & 3;
+    decoded.tlut_name = (w0 >> 16) & 0xF;
+    decoded.count = w0 & 0x3FFF;
+    decoded.tlut_addr = this->gfx.words.w1;
+    Gloadtlut_dolphin* loadtlut_dol = &decoded;
+#else
     Gloadtlut_dolphin* loadtlut_dol = (Gloadtlut_dolphin*)this->gfx_p;
+#endif
     u16 count;
     void* tlut_addr;
     u32 tlut_name;
@@ -3674,7 +3914,16 @@ void emu64::dl_G_LOADTLUT() {
             tlut_name = loadtlut_dol->tlut_name;
             tlut_addr = (void*)this->seg2k0(loadtlut_dol->tlut_addr);
 
-            if (tlut_addr == this->tlut_addresses[tlut_name]) {
+            bool load_tlut =
+                tlut_addr != this->tlut_addresses[tlut_name];
+#ifdef LIBPORPOISE_PORT
+            /* GX re-DMAs a TLUT whenever the command is issued. Host buffers
+             * are commonly reused in place, so pointer identity cannot prove
+             * that palette contents are unchanged. libPorpoise snapshots and
+             * exactly deduplicates the native-u16 input below. */
+            load_tlut = true;
+#endif
+            if (!load_tlut) {
                 /* Translation: ### Same TLUT address */
                 EMU64_INFO("### 同じTLUTアドレスです\n");
             } else { /* tlut_addr != this->tlut_addresses[tlut_name] */
@@ -3682,22 +3931,39 @@ void emu64::dl_G_LOADTLUT() {
 
                 this->tlut_addresses[tlut_name] = tlut_addr;
                 if (tlut_addr != nullptr) {
-                    if (((u32)tlut_addr & (0x1F)) != 0) {
+#ifdef LIBPORPOISE_PORT
+                    aligned_addr = tlut_addr;
+#else
+                    if (((emu64_addr_t)tlut_addr & (0x1F)) != 0) {
                         /* The alignment of the palette (%08x) is not 32 bytes. */
                         EMU64_PRINTF(
                             VT_COL(RED, WHITE) "パレット(%08x)のアライメントが３２バイトになっていません\n" VT_RST,
                             tlut_addr)
 
-                        aligned_addr = (void*)((u32)tlut_addr & (~0x1F));
+                        aligned_addr = (void*)((emu64_addr_t)tlut_addr & (~(emu64_addr_t)0x1F));
                     }
+#endif
 
-                    GXInitTlutObj(&this->tlut_objs[tlut_name], aligned_addr, GX_TL_RGB5A3, count);
-                    GXLoadTlut(&this->tlut_objs[tlut_name], tlut_name);
+                    if (aligned_addr != nullptr) {
+#ifdef LIBPORPOISE_PORT
+                        GXInitTlutObjHostNativeU16(
+                            &this->tlut_objs[tlut_name],
+                            (u16*)aligned_addr,
+                            GX_TL_RGB5A3,
+                            count);
+#else
+                        GXInitTlutObj(&this->tlut_objs[tlut_name], aligned_addr, GX_TL_RGB5A3, count);
+#endif
+                        GXLoadTlut(&this->tlut_objs[tlut_name], tlut_name);
 
-                    EMU64_INFOF("GXInitTlutObj %08x %d pal_no=%d\n", tlut_addr, count, tlut_name);
+                        EMU64_INFOF("GXInitTlutObj %08x %d pal_no=%d\n", tlut_addr, count, tlut_name);
+                    } else {
+                        this->err_count++;
+                    }
                 }
             }
         }
+        emu64_release_wire_address(loadtlut_dol->tlut_addr);
     } else {
         Gfx* loadtlut = this->gfx_p;
 
@@ -3708,16 +3974,31 @@ void emu64::dl_G_LOADTLUT() {
         if (this->disable_polygons == false) {
             u16 count = ((loadtlut->words.w1 >> 14) & 0x3FF) + 1;
             void* tlut;
+#ifdef LIBPORPOISE_PORT
+            u8* addr = (u8*)this->now_setimg_address;
+#else
             u32 addr = this->now_setimg.setimg2.imgaddr;
+#endif
             u32 tlut_name = (settile_p->tmem / 16) & 0xF;
 
-            if (addr == (u32)this->tlut_addresses[tlut_name]) {
+            bool load_tlut =
+                (void*)addr != this->tlut_addresses[tlut_name];
+#ifdef LIBPORPOISE_PORT
+            if (this->now_setimg.setimg2.isDolphin) {
+                load_tlut = true;
+            }
+#endif
+            if (!load_tlut) {
                 /* Translation: ### Same TLUT address %08x %d */
                 EMU64_INFOF("### 同じTLUTアドレスです %08x %d\n", addr, tlut_name);
             } else {
                 /* Convert TLUT */
                 if (this->now_setimg.setimg2.isDolphin) {
+#ifdef LIBPORPOISE_PORT
                     tlut = (void*)addr;
+#else
+                    tlut = (void*)addr;
+#endif
                 } else {
                     tlut = this->tlutconv_new((u16*)addr, EMU64_TLUT_RGBA5551, count);
                 }
@@ -3725,7 +4006,23 @@ void emu64::dl_G_LOADTLUT() {
                 if (tlut != nullptr) {
                     while (count != 0) {
                         tlut_addresses[tlut_name] = (void*)addr;
+#ifdef LIBPORPOISE_PORT
+                        if (this->now_setimg.setimg2.isDolphin) {
+                            GXInitTlutObjHostNativeU16(
+                                &this->tlut_objs[tlut_name],
+                                (u16*)tlut,
+                                GX_TL_RGB5A3,
+                                count);
+                        } else {
+                            GXInitTlutObj(
+                                &this->tlut_objs[tlut_name],
+                                tlut,
+                                GX_TL_RGB5A3,
+                                count);
+                        }
+#else
                         GXInitTlutObj(&this->tlut_objs[tlut_name], tlut, GX_TL_RGB5A3, count);
+#endif
                         GXLoadTlut(&this->tlut_objs[tlut_name], tlut_name);
 
                         EMU64_INFOF("GXInitTlutObj %08x %d pal_no=%d\n", addr, (u16)count, tlut_name);
@@ -3744,32 +4041,54 @@ void emu64::dl_G_LOADTLUT() {
 }
 
 void emu64::dl_G_SETCOMBINE_NOTEV() {
-    u64* combine = (u64*)&this->gfx;
     s8 print_commands = this->print_commands;
 
+    this->gfx.setcombine.cmd = G_SETCOMBINE;
+    const u64 combine = emu64_command_value(&this->gfx);
+
     if (print_commands) {
-        this->print_combine(*combine);
+        this->print_combine(combine);
     }
 
     /* Update combiner settings only if it changed */
-    ((Gsetcombine_new*)combine)->cmd = G_SETCOMBINE;
-    if (*(u64*)&this->combine_gfx != *combine) {
-        *(u64*)&this->combine_gfx = *combine;
+    if (this->combine_gfx.words.w0 != this->gfx.words.w0 || this->combine_gfx.words.w1 != this->gfx.words.w1) {
+        this->combine_gfx = this->gfx;
         this->dirty_flags[EMU64_DIRTY_FLAG_COMBINE] = true;
     }
 }
 
 void emu64::dl_G_SETCOMBINE() {
-    u64* combine = (u64*)&this->gfx;
     s8 print_commands = this->print_commands;
+    const u64 combine = emu64_command_value(&this->gfx);
 
     if (print_commands) {
-        this->print_combine(*combine);
+        this->print_combine(combine);
     }
 
+#ifdef LIBPORPOISE_PORT
+    /* Static display lists may reside in the host executable's read-only
+     * section. Translate the command into emulator-owned state instead of
+     * self-modifying its source packet. */
+    Gfx translated = this->gfx;
+    if (this->gfx_cmd != G_SETCOMBINE_NOTEV && aflags[AFLAGS_SKIP_COMBINE_TEV] == 0) {
+        if (this->replace_combine_to_tev(&translated) != 0) {
+            /* The GameCube path copies the canonical G_SETCOMBINE packet into
+             * combine_gfx before marking only the source display-list packet
+             * as G_SETCOMBINE_NOTEV.  A host-owned translation must preserve
+             * that ordering: the NOTEV opcode is a source-cache marker, not a
+             * combiner mode, and combine_manual matches canonical packets. */
+            translated = this->gfx;
+        }
+    }
+
+    if (this->combine_gfx.words.w0 != translated.words.w0 || this->combine_gfx.words.w1 != translated.words.w1) {
+        this->combine_gfx = translated;
+        this->dirty_flags[EMU64_DIRTY_FLAG_COMBINE] = true;
+    }
+#else
     /* Update combiner settings only if it changed */
-    if (*(u64*)&this->combine_gfx != *combine) {
-        *(u64*)&this->combine_gfx = *combine;
+    if (this->combine_gfx.words.w0 != this->gfx.words.w0 || this->combine_gfx.words.w1 != this->gfx.words.w1) {
+        this->combine_gfx = this->gfx;
         this->dirty_flags[EMU64_DIRTY_FLAG_COMBINE] = true;
     }
 
@@ -3777,32 +4096,32 @@ void emu64::dl_G_SETCOMBINE() {
     if (this->gfx_cmd != G_SETCOMBINE_NOTEV && aflags[AFLAGS_SKIP_COMBINE_TEV] == 0) {
         this->replace_combine_to_tev(this->gfx_p);
     }
+#endif
 }
 
 void emu64::dl_G_SETCOMBINE_TEV() {
-    u64* combine_tev = (u64*)&this->gfx;
     s8 print_commands = this->print_commands;
+    const u64 combine_tev = emu64_command_value(&this->gfx);
 
     if (print_commands) {
-        this->print_combine_tev(*combine_tev);
+        this->print_combine_tev(combine_tev);
     }
 
     /* Update combiner settings only if it changed */
-    if (*(u64*)&this->combine_gfx != *combine_tev) {
-        *(u64*)&this->combine_gfx = *combine_tev;
+    if (this->combine_gfx.words.w0 != this->gfx.words.w0 || this->combine_gfx.words.w1 != this->gfx.words.w1) {
+        this->combine_gfx = this->gfx;
         this->dirty_flags[EMU64_DIRTY_FLAG_COMBINE] = true;
     }
 }
 
 void emu64::dl_G_SETOTHERMODE_H() {
-    Gsetothermode_dolphin* othermodeH = (Gsetothermode_dolphin*)&this->gfx.setothermodeH;
     u32 sft;
     u32 len;
     u32 data;
 
-    len = othermodeH->len + 1;
-    sft = (32 - othermodeH->sft) - len;
-    data = othermodeH->data;
+    len = (this->gfx.words.w0 & 0xFF) + 1;
+    sft = (32 - ((this->gfx.words.w0 >> 8) & 0xFF)) - len;
+    data = this->gfx.words.w1;
 
     if ((this->print_commands & EMU64_PRINTF2_FLAG) != 0) {
         for (int i = 0; i < ARRAY_COUNT(h_tbl); i++) {
@@ -3836,9 +4155,9 @@ void emu64::dl_G_SETOTHERMODE_L() {
     u32 len;
     u32 data;
 
-    len = ((Gsetothermode_dolphin*)&this->gfx)->len + 1;
-    sft = (32 - ((Gsetothermode_dolphin*)&this->gfx)->sft) - len;
-    data = this->gfx.setothermodeL.data;
+    len = (this->gfx.words.w0 & 0xFF) + 1;
+    sft = (32 - ((this->gfx.words.w0 >> 8) & 0xFF)) - len;
+    data = this->gfx.words.w1;
 
     if ((this->print_commands & EMU64_PRINTF2_FLAG) != 0) {
         if ((int)sft == G_MDSFT_RENDERMODE) {
@@ -4022,19 +4341,47 @@ void emu64::dl_G_SETCIMG() {
         }
     }
 #endif
+    emu64_release_wire_address(this->gfx.words.w1);
 }
 
 void emu64::dl_G_SETZIMG() {
     EMU64_WARNF("gsDPSetDepthImage(%s),", this->segchk(this->gfx.setimg.dram));
+    emu64_release_wire_address(this->gfx.words.w1);
 }
 
 void emu64::dl_G_SETTIMG() {
+#ifdef LIBPORPOISE_PORT
+    Gsetimg2 decoded;
+    Gsetimg decoded_standard;
+    const u32 w0 = this->gfx.words.w0;
+    const u32 address = this->gfx.words.w1;
+    bzero(&decoded, sizeof(decoded));
+    bzero(&decoded_standard, sizeof(decoded_standard));
+    decoded.cmd = (u8)(w0 >> 24);
+    decoded.fmt = (w0 >> 21) & 7;
+    decoded.siz = (w0 >> 19) & 3;
+    decoded.isDolphin = (w0 >> 18) & 1;
+    decoded.ht = (w0 >> 10) & 0xFF;
+    decoded.wd = w0 & 0x3FF;
+    decoded.imgaddr = address;
+    decoded_standard.cmd = (u8)(w0 >> 24);
+    decoded_standard.fmt = (w0 >> 21) & 7;
+    decoded_standard.siz = (w0 >> 19) & 3;
+    decoded_standard.wd = w0 & 0xFFF;
+    decoded_standard.dram = address;
+    Gsetimg2* setimg2 = &decoded;
+#else
     Gsetimg2* setimg2 = (Gsetimg2*)this->gfx_p;
+#endif
 
 #ifdef EMU64_DEBUG
     if (this->print_commands & EMU64_PRINT_FLAG_ENABLE) {
         if (setimg2->isDolphin == FALSE) {
+#ifdef LIBPORPOISE_PORT
+            Gsetimg* setimg = &decoded_standard;
+#else
             Gsetimg* setimg = (Gsetimg*)setimg2;
+#endif
             if (this->print_commands != false) {
                 const char* s_siz;
                 const char* s_fmt;
@@ -4089,52 +4436,61 @@ void emu64::dl_G_SETTIMG() {
 #endif
 
     this->now_setimg.setimg2 = *setimg2;
+#ifdef LIBPORPOISE_PORT
+    this->now_setimg_address = (void*)this->seg2k0(setimg2->imgaddr);
+    emu64_release_wire_address(setimg2->imgaddr);
+#else
     this->now_setimg.setimg2.imgaddr = (u32)this->seg2k0(setimg2->imgaddr);
+#endif
 }
 
 void emu64::dl_G_SETENVCOLOR() {
+    const EmuColor color = emu64_color_from_wire(this->gfx.setcolor.color);
     EMU64_LOGF("gsDPSetEnvColor(%d, %d, %d, %d),", (this->gfx.setcolor.color >> 24) & 0xFF,
                (this->gfx.setcolor.color >> 16) & 0xFF, (this->gfx.setcolor.color >> 8) & 0xFF,
                (this->gfx.setcolor.color >> 0) & 0xFF);
 
-    if (this->environment_color.raw != this->gfx.setcolor.color) {
-        this->environment_color.raw = this->gfx.setcolor.color;
+    if (this->environment_color.raw != color.raw) {
+        this->environment_color = color;
         this->dirty_flags[EMU64_DIRTY_FLAG_ENV_COLOR] = true;
     }
 }
 
 void emu64::dl_G_SETBLENDCOLOR() {
+    const EmuColor color = emu64_color_from_wire(this->gfx.setcolor.color);
     EMU64_LOGF("gsDPSetBlendColor(%d, %d, %d, %d),", (this->gfx.setcolor.color >> 24) & 0xFF,
                (this->gfx.setcolor.color >> 16) & 0xFF, (this->gfx.setcolor.color >> 8) & 0xFF,
                (this->gfx.setcolor.color >> 0) & 0xFF);
 
-    if (this->blend_color.raw != this->gfx.setcolor.color) {
-        this->blend_color.raw = this->gfx.setcolor.color;
+    if (this->blend_color.raw != color.raw) {
+        this->blend_color = color;
         this->dirty_flags[EMU64_DIRTY_FLAG_BLEND_COLOR] = true;
     }
 }
 
 void emu64::dl_G_SETFOGCOLOR() {
+    const EmuColor color = emu64_color_from_wire(this->gfx.setcolor.color);
     EMU64_LOGF("gsDPSetFogColor(%d, %d, %d, %d),", (this->gfx.setcolor.color >> 24) & 0xFF,
                (this->gfx.setcolor.color >> 16) & 0xFF, (this->gfx.setcolor.color >> 8) & 0xFF,
                (this->gfx.setcolor.color >> 0) & 0xFF);
 
-    if (this->fog_color.raw != this->gfx.setcolor.color) {
-        this->fog_color.raw = this->gfx.setcolor.color;
+    if (this->fog_color.raw != color.raw) {
+        this->fog_color = color;
         this->dirty_flags[EMU64_DIRTY_FLAG_FOG] = true;
     }
 }
 
 void emu64::dl_G_SETFILLCOLOR() {
+    const EmuColor color_value = emu64_color_from_wire(this->gfx.setcolor.color);
     EMU64_LOGF("gsDPSetFillColor(0x%08x),", this->gfx.setcolor.color);
 
-    if (this->fill_color.raw != this->gfx.setcolor.color) {
-        this->fill_color.raw = this->gfx.setcolor.color;
+    if (this->fill_color.raw != color_value.raw) {
+        this->fill_color = color_value;
 
-        u16* color = (u16*)&this->gfx.setcolor.color;
-        this->fill_tev_color.color.r = (*color >> 8) & 0xF8;
-        this->fill_tev_color.color.g = (*color >> 3) & 0xF8;
-        this->fill_tev_color.color.b = (*color << 2) & 0xF8;
+        const u16 color = (u16)(this->gfx.setcolor.color >> 16);
+        this->fill_tev_color.color.r = (color >> 8) & 0xF8;
+        this->fill_tev_color.color.g = (color >> 3) & 0xF8;
+        this->fill_tev_color.color.b = (color << 2) & 0xF8;
 
         this->dirty_flags[EMU64_DIRTY_FLAG_FILL_COLOR] = true;
         this->dirty_flags[EMU64_DIRTY_FLAG_FILL_TEV_COLOR] = true;
@@ -4142,9 +4498,7 @@ void emu64::dl_G_SETFILLCOLOR() {
 }
 
 void emu64::dl_G_SETTEXEDGEALPHA(void) {
-    Gsettexedgealpha* gfx = (Gsettexedgealpha*)&this->gfx;
-
-    this->tex_edge_alpha = gfx->tex_edge_alpha;
+    this->tex_edge_alpha = (u8)this->gfx.words.w1;
     this->dirty_flags[EMU64_DIRTY_FLAG_OTHERMODE_LOW] = TRUE;
 }
 
@@ -4155,13 +4509,14 @@ void emu64::dl_G_SETPRIMDEPTH() {
 }
 
 void emu64::dl_G_SETPRIMCOLOR() {
+    const EmuColor color = emu64_color_from_wire(this->gfx.setcolor.color);
     EMU64_LOGF("gsDPSetPrimColor(%d, %d, %d, %d, %d, %d),", this->gfx.setcolor.prim_min_level,
                this->gfx.setcolor.prim_level, (this->gfx.setcolor.color >> 24) & 0xFF,
                (this->gfx.setcolor.color >> 16) & 0xFF, (this->gfx.setcolor.color >> 8) & 0xFF,
                (this->gfx.setcolor.color >> 0) & 0xFF);
 
-    if (this->primitive_color.raw != this->gfx.setcolor.color) {
-        this->primitive_color.raw = this->gfx.setcolor.color;
+    if (this->primitive_color.raw != color.raw) {
+        this->primitive_color = color;
         this->dirty_flags[EMU64_DIRTY_FLAG_PRIM_COLOR] = true;
     }
 
@@ -4192,7 +4547,18 @@ void emu64::dl_G_RDPLOADSYNC() {
 }
 
 void emu64::dl_G_NOOP() {
+#ifdef LIBPORPOISE_PORT
+    Gnoop decoded;
+    bzero(&decoded, sizeof(decoded));
+    decoded.cmd = (u8)(this->gfx.words.w0 >> 24);
+    decoded.tag = (u8)(this->gfx.words.w0 >> 16);
+    decoded.param0 = (u16)this->gfx.words.w0;
+    decoded.param1 = this->gfx.words.w1;
+    Gnoop* noop = &decoded;
+#else
     Gnoop* noop = (Gnoop*)&this->gfx;
+#endif
+    bool pointer_parameter = false;
 
     switch (noop->tag) {
         case G_TAG_NONE:
@@ -4203,10 +4569,12 @@ void emu64::dl_G_NOOP() {
             }
             break;
         case G_TAG_HERE:
-            EMU64_WARNF("gsDPNoOpHere([%s:%d]),", (char*)noop->param1, noop->param0);
+            pointer_parameter = true;
+            EMU64_WARNF("gsDPNoOpHere([%s:%d]),", (char*)this->seg2k0(noop->param1), noop->param0);
             break;
         case G_TAG_STRING:
-            EMU64_WARNF("gsDPNoOpString(%c%s%c, %d),", '"', (char*)noop->param1, '"', noop->param0);
+            pointer_parameter = true;
+            EMU64_WARNF("gsDPNoOpString(%c%s%c, %d),", '"', (char*)this->seg2k0(noop->param1), '"', noop->param0);
             break;
         case G_TAG_WORD:
             EMU64_WARNF("gsDPNoOpWord(0x%08x, %d),", noop->param1, noop->param0);
@@ -4224,18 +4592,21 @@ void emu64::dl_G_NOOP() {
             this->print_commands = noop->param0;
             break;
         case G_TAG_CALLBACK:
+            pointer_parameter = true;
 /* They forgot to pass arguments here */
 #ifdef EMU64_FIX_NOOP_CALLBACK_LOG
-            EMU64_WARNF("gsDPNoOpCallBack(%08x,%d),", noop->param1, noop->param0);
+            EMU64_WARNF("gsDPNoOpCallBack(%p,%d),", (void*)this->seg2k0(noop->param1), noop->param0);
 #else
             EMU64_WARN("gsDPNoOpCallBack(%08x,%d),");
 #endif
             break;
         case G_TAG_OPENDISP:
-            EMU64_WARNF("gsDPNoOpOpenDisp([%s:%d]),", noop->param1, noop->param0);
+            pointer_parameter = true;
+            EMU64_WARNF("gsDPNoOpOpenDisp([%s:%d]),", (char*)this->seg2k0(noop->param1), noop->param0);
             break;
         case G_TAG_CLOSEDISP:
-            EMU64_WARNF("gsDPNoOpCloseDisp([%s:%d]),", noop->param1, noop->param0);
+            pointer_parameter = true;
+            EMU64_WARNF("gsDPNoOpCloseDisp([%s:%d]),", (char*)this->seg2k0(noop->param1), noop->param0);
             break;
         case G_TAG_FILL:
             EMU64_WARN("gsDPNoOpFill(), /* ### 何じゃコリャ */"); /* Rough translation: ### What the hell */
@@ -4245,33 +4616,54 @@ void emu64::dl_G_NOOP() {
             EMU64_WARNF("gsDPNoOpTag3(%02x, %08x, %04x),", tag, noop->param1, noop->param0);
             break;
     }
+    if (pointer_parameter) {
+        emu64_release_wire_address(noop->param1);
+    }
 }
 
 void emu64::dl_G_MTX() {
+    const u32 matrix_address = this->gfx.words.w1;
+#ifdef LIBPORPOISE_PORT
+    Gmtx decoded;
+    bzero(&decoded, sizeof(decoded));
+    decoded.cmd = (u8)(this->gfx.words.w0 >> 24);
+    decoded.par = (u8)(this->gfx.words.w0 >> 16);
+    decoded.type = (u8)this->gfx.words.w0;
+    decoded.addr = matrix_address;
+    Gmtx* mtx_gfx = &decoded;
+#else
+    Gmtx* mtx_gfx = (Gmtx*)this->gfx_p;
+#endif
+    Mtx_t* mtx = (Mtx_t*)this->seg2k0(matrix_address);
+
+    if (mtx == nullptr) {
+        emu64_release_wire_address(matrix_address);
+        this->err_count++;
+        return;
+    }
+
     if (this->print_commands & EMU64_PRINTF_ENABLED_FLAG) {
         Gwords gfx_copy = this->gfx_p->words;
         EMU64_LOGF("gsSPMatrix(%s, 0", this->segchk(gfx_copy.w1));
 
         for (int i = 0; i < ARRAY_COUNT(gmtxtbl); i++) {
-            EMU64_LOGF("|%s", ((((Gmtx*)this->gfx_p)->type ^ G_MTX_PUSH) & gmtxtbl[i].mask) == 0 ? gmtxtbl[i].disabled
-                                                                                                 : gmtxtbl[i].enabled);
+            EMU64_LOGF("|%s", ((mtx_gfx->type ^ G_MTX_PUSH) & gmtxtbl[i].mask) == 0 ? gmtxtbl[i].disabled
+                                                                                                  : gmtxtbl[i].enabled);
         }
 
         EMU64_LOG("),");
 
         if ((this->print_commands & EMU64_PRINTF3_FLAG) != 0) {
-            EMU64_LOGF("%08x %08x %08x\n", gfx_copy.w1, this->seg2k0(gfx_copy.w1), this->seg2k0(gfx_copy.w1));
-            this->disp_matrix((MtxP)this->seg2k0(gfx_copy.w1));
+            EMU64_LOGF("%08x %p\n", gfx_copy.w1, (void*)mtx);
+            this->disp_matrix((MtxP)mtx);
         }
     }
 
     if (this->disable_polygons == false) {
         EMU64_TIMED_SEGMENT_BEGIN();
 
-        Gmtx* mtx_gfx = (Gmtx*)this->gfx_p;
-        Mtx_t* mtx =
-            (Mtx_t*)this->seg2k0(mtx_gfx->addr); /* Matrix is in N64 s16.16 format. (First 8 elements are s16 integer
-                                                    components, second 8 elements are s16 fractional components) */
+        /* Matrix is in N64 s16.16 format. (First 8 elements are s16 integer
+         * components, second 8 elements are s16 fractional components.) */
         Mtx mtx34;
         Mtx44 mtx44; /* float-based matrix */
 
@@ -4360,30 +4752,47 @@ void emu64::dl_G_MTX() {
 
         EMU64_TIMED_SEGMENT_END(matrix_time);
     }
+
+    emu64_release_wire_address(matrix_address);
 }
 
 void emu64::dl_G_VTX() {
     EMU64_TIMED_SEGMENT_BEGIN();
 
-    Gvtx* vtx_gfx = (Gvtx*)&this->gfx;
-    u32 n = vtx_gfx->n; /* number of vertices */
-    int vn = vtx_gfx->vn;
-    u32 v0 = (vn >> 1) - n; /* first vertex to load */
+    const u32 w0 = this->gfx.words.w0;
+    const u32 vertex_address = this->gfx.words.w1;
+    u32 n = (w0 >> 12) & 0xFF; /* number of vertices */
+    const u32 end = (w0 >> 1) & 0x7F;
+
+    if (n == 0 || end < n || end > VTX_COUNT) {
+        this->Printf0("Invalid gsSPVertex range: n=%u end=%u\n", n, end);
+        this->err_count++;
+        emu64_release_wire_address(vertex_address);
+        return;
+    }
+
+    const u32 v0 = end - n; /* first vertex to load */
+    Vtx* resolved_vertices = (Vtx*)this->seg2k0(vertex_address);
+    this->work_ptr = resolved_vertices;
+    if (resolved_vertices == nullptr) {
+        this->err_count++;
+        emu64_release_wire_address(vertex_address);
+        return;
+    }
 
     this->total_vertices += n;
 
     this->vtx_load_calls++;
 
     if ((this->print_commands & EMU64_PRINTF_ENABLED_FLAG)) {
-        EMU64_LOGF("gsSPVertex(%s, %d, %d),", this->segchk(this->gfx.dma.addr), n, v0);
+        EMU64_LOGF("gsSPVertex(%s, %d, %d),", this->segchk(vertex_address), n, v0);
         if ((this->print_commands & EMU64_PRINTF3_FLAG) != 0) {
-            this->work_ptr = (void*)this->seg2k0(this->gfx.dma.addr);
-            this->show_vtx((Vtx*)work_ptr, n, v0);
+            this->show_vtx(resolved_vertices, n, v0);
         }
     }
 
     if (this->disable_polygons == false) {
-        Vtx* vtx_p = (Vtx*)this->seg2k0(this->gfx.dma.addr);
+        Vtx* vtx_p = resolved_vertices;
         Vertex* emu_vtx_p = &this->vertices[v0];
 
         Mtx& position_mtx = this->position_mtx_stack[this->mtx_stack_size];
@@ -4435,7 +4844,14 @@ void emu64::dl_G_VTX() {
             }
 
             /* Color */
+#ifdef LIBPORPOISE_PORT
+            emu_vtx_p->color.raw = ((u32)vtx_p->v.cn[0] << 24) |
+                                   ((u32)vtx_p->v.cn[1] << 16) |
+                                   ((u32)vtx_p->v.cn[2] << 8) |
+                                   (u32)vtx_p->v.cn[3];
+#else
             emu_vtx_p->color.raw = *(u32*)(&vtx_p->v.cn[0]);
+#endif
 
             vtx_p++;
             emu_vtx_p++;
@@ -4443,6 +4859,7 @@ void emu64::dl_G_VTX() {
         }
     }
 
+    emu64_release_wire_address(vertex_address);
     EMU64_TIMED_SEGMENT_END(spvertex_time);
 }
 
@@ -4526,7 +4943,20 @@ void emu64::dl_G_TRIN() {
     Gtrin* g;
     int n_faces;
     int first_pass = TRUE;
+#ifdef LIBPORPOISE_PORT
+    Gtrin_independ decoded_independent;
+    Gtrin decoded_g;
+    Gtrin_7b decoded_g7b;
+    const u32 first_w0 = this->gfx_p->words.w0;
+    const u32 first_w1 = this->gfx_p->words.w1;
+    bzero(&decoded_independent, sizeof(decoded_independent));
+    decoded_independent.cmd = (u8)(first_w0 >> 24);
+    decoded_independent.count = (first_w0 >> 17) & 0x7F;
+    decoded_independent.f0v0 = (first_w1 >> 4) & 0x1F;
+    Gtrin_independ* trin_independ_gfx = &decoded_independent;
+#else
     Gtrin_independ* trin_independ_gfx = (Gtrin_independ*)this->gfx_p;
+#endif
 
     EMU64_TIMED_SEGMENT_BEGIN();
 
@@ -4541,9 +4971,30 @@ void emu64::dl_G_TRIN() {
     }
 
     while (n_faces > 0) {
+#ifdef LIBPORPOISE_PORT
+        const u32 triangle_w0 = this->gfx_p->words.w0;
+        const u32 triangle_w1 = this->gfx_p->words.w1;
+        bzero(&decoded_g, sizeof(decoded_g));
+        decoded_g.f3v2 = (triangle_w0 >> 27) & 0x1F;
+        decoded_g.f3v1 = (triangle_w0 >> 22) & 0x1F;
+        decoded_g.f3v0 = (triangle_w0 >> 17) & 0x1F;
+        decoded_g.f2v2 = (triangle_w0 >> 12) & 0x1F;
+        decoded_g.f2v1 = (triangle_w0 >> 7) & 0x1F;
+        decoded_g.f2v0 = (triangle_w0 >> 2) & 0x1F;
+        decoded_g.f1v2_1 = triangle_w0 & 3;
+        decoded_g.f1v2_0 = (triangle_w1 >> 29) & 7;
+        decoded_g.f1v1 = (triangle_w1 >> 24) & 0x1F;
+        decoded_g.f1v0 = (triangle_w1 >> 19) & 0x1F;
+        decoded_g.f0v2 = (triangle_w1 >> 14) & 0x1F;
+        decoded_g.f0v1 = (triangle_w1 >> 9) & 0x1F;
+        decoded_g.f0v0 = (triangle_w1 >> 4) & 0x1F;
+        decoded_g.is7bit = triangle_w1 & 1;
+        g = &decoded_g;
+#else
         g = (Gtrin*)this->gfx_p;
+#endif
 
-        if ((((Gfx*)g)->words.w1 & POLY_BITMASK) == POLY_5b) {
+        if ((this->gfx_p->words.w1 & POLY_BITMASK) == POLY_5b) {
             this->gfx_p++;
             /* 5 bits per vertex index, first pass = 3 faces, consecutive passes = 4 faces */
             this->set_position3(g->f0v0, g->f0v1, g->f0v2);
@@ -4585,7 +5036,23 @@ void emu64::dl_G_TRIN() {
                     break;
             }
         } else {
+#ifdef LIBPORPOISE_PORT
+            bzero(&decoded_g7b, sizeof(decoded_g7b));
+            decoded_g7b.f2v2 = (triangle_w0 >> 25) & 0x7F;
+            decoded_g7b.f2v1 = (triangle_w0 >> 18) & 0x7F;
+            decoded_g7b.f2v0 = (triangle_w0 >> 11) & 0x7F;
+            decoded_g7b.f1v2 = (triangle_w0 >> 4) & 0x7F;
+            decoded_g7b.f1v1_1 = triangle_w0 & 0xF;
+            decoded_g7b.f1v1_0 = (triangle_w1 >> 29) & 7;
+            decoded_g7b.f1v0 = (triangle_w1 >> 22) & 0x7F;
+            decoded_g7b.f0v2 = (triangle_w1 >> 15) & 0x7F;
+            decoded_g7b.f0v1 = (triangle_w1 >> 8) & 0x7F;
+            decoded_g7b.f0v0 = (triangle_w1 >> 1) & 0x7F;
+            decoded_g7b.is7bit = triangle_w1 & 1;
+            Gtrin_7b* g7b = &decoded_g7b;
+#else
             Gtrin_7b* g7b = (Gtrin_7b*)g;
+#endif
             this->gfx_p++;
 
             /* 7 bits per vertex index, max 3 faces per Gfx */
@@ -4948,7 +5415,7 @@ void emu64::dl_G_CULLDL() {
         if (this->DL_stack_level <= 0) {
             this->end_dl = true;
         } else {
-            this->gfx_p = (Gfx*)this->DL_stack[--DL_stack_level] - 1;
+            this->gfx_p = this->DL_stack[--DL_stack_level] - 1;
         }
 
         this->cullDL_outside_obj_count++;
@@ -4959,11 +5426,19 @@ void emu64::dl_G_CULLDL() {
 }
 
 void emu64::dl_G_BRANCH_Z() {
-    this->work_ptr = (void*)this->seg2k0(this->rdpHalf_1);
+    const u32 branch_address = this->rdpHalf_1;
+    this->work_ptr = (void*)this->seg2k0(branch_address);
     EMU64_WARNF("gsSPBranchLessZraw(%s, %d, 0x%08x),", this->segchk(this->rdpHalf_1), (this->gfx.words.w0 / 2) & 0x7FF,
                 this->gfx.words.w1);
 
-    this->gfx_p = (Gfx*)((int)this->work_ptr - sizeof(Gfx));
+    if (this->work_ptr != nullptr) {
+        this->gfx_p = (Gfx*)((u8*)this->work_ptr - sizeof(Gfx));
+    } else {
+        this->err_count++;
+        this->end_dl = true;
+    }
+    emu64_release_wire_address(branch_address);
+    this->rdpHalf_1 = 0;
     /* Translation: gsSPBranchLessZraw isn't implemented yet */
     this->Printf0("gsSPBranchLessZrawはまだインプリメントされていません\n");
 }
@@ -4971,8 +5446,31 @@ void emu64::dl_G_BRANCH_Z() {
 #define TEXTURE_SCALE 32.0f
 #define TEXTURE_SCALE_CONV TEXTURE_SCALE * 65536.0f
 
+void emu64::dl_G_DMA_IO() {
+    /* F3DEX2 exposes this command only for debug DMEM/IMEM transfers.  The
+     * emulator has never modeled those memories, but a host pointer carried
+     * by the command still has a finite token lifetime. */
+    EMU64_WARNF("gsSPDmaIo(0x%08x, 0x%08x),", this->gfx.words.w0, this->gfx.words.w1);
+    emu64_release_wire_address(this->gfx.words.w1);
+}
+
 void emu64::dl_G_TEXTURE() {
+#ifdef LIBPORPOISE_PORT
+    Gtexture_internal decoded;
+    const u32 w0 = this->gfx.words.w0;
+    const u32 w1 = this->gfx.words.w1;
+    bzero(&decoded, sizeof(decoded));
+    decoded.cmd = (u8)(w0 >> 24);
+    decoded.xparam = (u8)(w0 >> 16);
+    decoded.level = (w0 >> 11) & 7;
+    decoded.tile = (w0 >> 8) & 7;
+    decoded.on = (w0 >> 1) & 0x7F;
+    decoded.s = (u16)(w1 >> 16);
+    decoded.t = (u16)w1;
+    Gtexture_internal* texture = &decoded;
+#else
     Gtexture_internal* texture = (Gtexture_internal*)&this->gfx;
+#endif
 
 #ifdef EMU64_DEBUG
     if (this->print_commands != false) {
@@ -4986,21 +5484,24 @@ void emu64::dl_G_TEXTURE() {
     }
 #endif
 
-    Gfx* t = (Gfx*)&this->texture_gfx;
-    if ((*(u64*)t) != (*(u64*)&this->gfx)) {
-        *(u64*)&this->texture_gfx = *(u64*)texture;
+    if (this->texture_gfx.xparam != texture->xparam || this->texture_gfx.level != texture->level ||
+        this->texture_gfx.tile != texture->tile || this->texture_gfx.on != texture->on ||
+        this->texture_gfx.s != texture->s || this->texture_gfx.t != texture->t) {
+        this->texture_gfx = *texture;
         this->dirty_flags[EMU64_DIRTY_FLAG_TEX] = true;
 
         if (this->texture_gfx.s == 0) {
             this->texture_scale_s = TEXTURE_SCALE;
         } else {
-            this->texture_scale_s = TEXTURE_SCALE_CONV / fastcast_float(&this->texture_gfx.s);
+            u16 scale_s = this->texture_gfx.s;
+            this->texture_scale_s = TEXTURE_SCALE_CONV / fastcast_float(&scale_s);
         }
 
         if (this->texture_gfx.t == 0) {
             this->texture_scale_t = TEXTURE_SCALE;
         } else {
-            this->texture_scale_t = TEXTURE_SCALE_CONV / fastcast_float(&this->texture_gfx.t);
+            u16 scale_t = this->texture_gfx.t;
+            this->texture_scale_t = TEXTURE_SCALE_CONV / fastcast_float(&scale_t);
         }
     }
 }
@@ -5083,18 +5584,42 @@ void emu64::dl_G_MOVEWORD() {
     static char s1[20];
     static char s2[64];
     static char s3[64];
+#ifdef LIBPORPOISE_PORT
+    Gmoveword decoded;
+    bzero(&decoded, sizeof(decoded));
+    decoded.cmd = (u8)(this->gfx.words.w0 >> 24);
+    decoded.index = (u8)(this->gfx.words.w0 >> 16);
+    decoded.offset = (u16)this->gfx.words.w0;
+    decoded.data = this->gfx.words.w1;
+    Gmoveword* moveword = &decoded;
+#else
     Gmoveword* moveword = (Gmoveword*)this->gfx_p;
+#endif
 
     switch (moveword->index) {
         case G_MW_SEGMENT: {
             u32 segment = moveword->offset / 4;
             EMU64_WARNF("gsSPSegmentA(%d, 0x%08x),", segment, moveword->data);
-            this->segments[segment] = (0x80000000 + (moveword->data & 0x0FFFFFFF));
-            if (segment >= EMU64_NUM_SEGMENTS ||
-                (moveword->data != 0 && (moveword->data < 0x80000000 || moveword->data > 0x83000000))) {
+#ifdef LIBPORPOISE_PORT
+            emu64_addr_t resolved_base = moveword->data == 0 ? (emu64_addr_t)0x80000000 : this->seg2k0(moveword->data);
+            bool invalid_segment = segment >= EMU64_NUM_SEGMENTS ||
+                                   (moveword->data != 0 && resolved_base == 0);
+#else
+            emu64_addr_t resolved_base = (0x80000000 + (moveword->data & 0x0FFFFFFF));
+            bool invalid_segment = segment >= EMU64_NUM_SEGMENTS ||
+                                   (moveword->data != 0 &&
+                                    (moveword->data < 0x80000000 || moveword->data > 0x83000000));
+#endif
+            if (!invalid_segment) {
+                this->segments[segment] = resolved_base;
+            } else {
                 sprintf(s1, "gsSPSegmentA no=%d", segment);
                 sprintf(s2, "base=%s", this->segchk(moveword->data));
+#ifdef LIBPORPOISE_PORT
+                sprintf(s3, "gfxp=%p", (void*)this->gfx_p);
+#else
                 sprintf(s3, "gfxp=%s", this->segchk((u32)this->gfx_p));
+#endif
                 emu64::warningString[0] = "SPSegment found Illigal Address.";
                 emu64::warningString[1] = s1;
                 emu64::warningString[2] = s2;
@@ -5107,6 +5632,7 @@ void emu64::dl_G_MOVEWORD() {
                 this->segment_set = true;
                 OSReport(VT_COL(RED, WHITE) "%s\n%s\n%s\n" VT_RST, s1, s2, s3);
             }
+            emu64_release_wire_address(moveword->data);
         } break;
 
         case G_MW_CLIP: {
@@ -5137,10 +5663,9 @@ void emu64::dl_G_MOVEWORD() {
 
             this->gfx_p++; /* gsSPLightColor generates two commands */
 
-            GXColor* color = (GXColor*)&((Gmoveword*)&this->gfx)->data;
-            this->lights[light].color.rgba.r = color->r;
-            this->lights[light].color.rgba.g = color->g;
-            this->lights[light].color.rgba.b = color->b;
+            this->lights[light].color.rgba.r = (u8)(moveword->data >> 24);
+            this->lights[light].color.rgba.g = (u8)(moveword->data >> 16);
+            this->lights[light].color.rgba.b = (u8)(moveword->data >> 8);
 
             this->dirty_flags[EMU64_DIRTY_FLAG_LIGHTS] = true;
         } break;
@@ -5148,9 +5673,13 @@ void emu64::dl_G_MOVEWORD() {
         case G_MW_FOG: {
             s16 fm = (s16)(moveword->data >> 16); /* z multiplier */
             s16 fo = (s16)moveword->data;         /* z offset */
-            int min = 500 - (fo * 500) / fm;
-            EMU64_LOGF("gsSPFogFactor(%d, %d),", fm, fo);
-            EMU64_LOGF("gsSPFogPosition(%d, %d),", min, 128000 / fm + min);
+            if (fm != 0) {
+                int min = 500 - (fo * 500) / fm;
+                EMU64_LOGF("gsSPFogFactor(%d, %d),", fm, fo);
+                EMU64_LOGF("gsSPFogPosition(%d, %d),", min, 128000 / fm + min);
+            } else {
+                EMU64_LOGF("gsSPFogFactor(%d, %d), /* fm=0, no fog */", fm, fo);
+            }
 
             this->fog_zmult = fm;
             this->fog_zoffset = fo;
@@ -5171,12 +5700,27 @@ void emu64::dl_G_MOVEWORD() {
 }
 
 void emu64::dl_G_MOVEMEM() {
+#ifdef LIBPORPOISE_PORT
+    Gmovemem decoded;
+    bzero(&decoded, sizeof(decoded));
+    decoded.cmd = (u8)(this->gfx.words.w0 >> 24);
+    decoded.length = (u8)(this->gfx.words.w0 >> 16);
+    decoded.offset = (u8)(this->gfx.words.w0 >> 8);
+    decoded.index = (u8)this->gfx.words.w0;
+    decoded.data = this->gfx.words.w1;
+    Gmovemem* movemem = &decoded;
+#else
     Gmovemem* movemem = (Gmovemem*)this->gfx_p;
+#endif
     u8 param = movemem->index;
     switch (movemem->index) {
         case G_MV_VIEWPORT: {
             this->work_ptr = (void*)this->seg2k0(movemem->data);
             Vp_t* vp = (Vp_t*)this->work_ptr;
+            if (vp == nullptr) {
+                this->err_count++;
+                break;
+            }
 
 #ifdef EMU64_DEBUG
             if (this->print_commands != false) {
@@ -5213,6 +5757,10 @@ void emu64::dl_G_MOVEMEM() {
                 case G_MVO_LOOKATX: {
                     EMU64_LOGF("gsSPLookAtX(%s),", this->segchk(movemem->data));
                     LookAt* la = (LookAt*)this->seg2k0(movemem->data);
+                    if (la == nullptr) {
+                        this->err_count++;
+                        break;
+                    }
                     EMU64_INFOF(" /* {%3d,%3d,%3d} */", la->l->l.dir[0], la->l->l.dir[1], la->l->l.dir[2]);
                     this->lookAt.x.x = la->l->l.dir[0];
                     this->lookAt.x.y = la->l->l.dir[1];
@@ -5224,6 +5772,10 @@ void emu64::dl_G_MOVEMEM() {
                 case G_MVO_LOOKATY: {
                     EMU64_LOGF("gsSPLookAtY(%s),", this->segchk(movemem->data));
                     LookAt* la = (LookAt*)this->seg2k0(movemem->data);
+                    if (la == nullptr) {
+                        this->err_count++;
+                        break;
+                    }
                     EMU64_INFOF(" /* {%3d,%3d,%3d} */", la->l->l.dir[0], la->l->l.dir[1], la->l->l.dir[2]);
                     this->lookAt.y.x = la->l->l.dir[0];
                     this->lookAt.y.y = la->l->l.dir[1];
@@ -5234,6 +5786,10 @@ void emu64::dl_G_MOVEMEM() {
 
                 default: {
                     Light_new* light = (Light_new*)this->seg2k0(movemem->data);
+                    if (light == nullptr) {
+                        this->err_count++;
+                        break;
+                    }
                     int idx = movemem->offset * 8 - 24;
                     idx /= 24; /* Idx should be 1 - 8. There's more bithacks going on here, but I think it's compiler
                                   generated */
@@ -5299,6 +5855,7 @@ void emu64::dl_G_MOVEMEM() {
             break;
         }
     }
+    emu64_release_wire_address(movemem->data);
 }
 
 void emu64::dl_G_S2DEX() {
@@ -5328,7 +5885,7 @@ static dl_func dl_func_tbl[NUM_COMMANDS] = {
     &emu64::dl_G_NOOP,
     &emu64::dl_G_NOOP,
     &emu64::dl_G_SPECIAL_1,
-    &emu64::dl_G_NOOP,
+    &emu64::dl_G_DMA_IO,
     &emu64::dl_G_TEXTURE,
     &emu64::dl_G_POPMTX,
     &emu64::dl_G_GEOMETRYMODE,
@@ -5396,7 +5953,7 @@ u32 emu64::emu64_taskstart_r(Gfx* dl_p) {
         this->cmds_processed++;
         EMU64_INFOF("%08x:", this->gfx_p);
         this->gfx = *this->gfx_p;
-        this->gfx_cmd = this->gfx.dma.cmd;
+        this->gfx_cmd = (u8)(this->gfx.words.w0 >> 24);
         this->dl_history[this->dl_history_start++] = this->gfx_p;
         if (this->dl_history_start >= DL_HISTORY_COUNT) {
             this->dl_history_start = 0;

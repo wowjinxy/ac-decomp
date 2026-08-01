@@ -15,6 +15,11 @@ extern void osWritebackDCache2(void* src, s32 size) {
 }
 
 extern void Z_osCreateMesgQueue(OSMesgQueue* mq, OSMesg* msg, s32 count) {
+#ifdef LIBPORPOISE_PORT
+    if (mq == NULL) {
+        return;
+    }
+#endif
     mq->msg = msg;
     mq->msgCount = count;
     mq->validCount = 0;
@@ -22,6 +27,11 @@ extern void Z_osCreateMesgQueue(OSMesgQueue* mq, OSMesg* msg, s32 count) {
 }
 
 extern s32 Z_osSendMesg(OSMesgQueue* mq, OSMesg msg, s32 flags) {
+#ifdef LIBPORPOISE_PORT
+    if (mq == NULL || mq->msg == NULL || mq->msgCount <= 0) {
+        return -1;
+    }
+#endif
     int msgCount = mq->msgCount;
     if (mq->validCount == mq->msgCount) {
         return -1;
@@ -41,6 +51,14 @@ extern s32 Z_osSendMesg(OSMesgQueue* mq, OSMesg msg, s32 flags) {
 }
 
 extern s32 Z_osRecvMesg(OSMesgQueue* mq, OSMesg* msg, s32 flags) {
+#ifdef LIBPORPOISE_PORT
+    if (mq == NULL || mq->msg == NULL || mq->msgCount <= 0) {
+        if (msg != NULL) {
+            *msg = NULL;
+        }
+        return -1;
+    }
+#endif
     if (flags == OS_MESG_BLOCK) {
         while (!mq->validCount) {};
     }

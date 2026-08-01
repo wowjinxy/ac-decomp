@@ -1883,7 +1883,11 @@ static u32 Cmd_Jmp()
  */
 static u32 Cmd_JmpF()
 {
+#ifdef LIBPORPOISE_PORT
+	return Cmd_CallF();
+#else
 	Cmd_CallF();
+#endif
 }
 
 /*

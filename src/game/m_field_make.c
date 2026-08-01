@@ -14,6 +14,10 @@
 #include "m_house.h"
 #include "m_bgm.h"
 
+#ifdef LIBPORPOISE_PORT
+#include <dolphin/os/OSHostEndian.h>
+#endif
+
 // clang-format off
 static mActor_name_t l_fg_outer_fill[UT_Z_NUM * UT_X_NUM] = {
     RSV_NO, RSV_NO, RSV_NO, RSV_NO, RSV_NO, RSV_NO, RSV_NO, RSV_NO, RSV_NO, RSV_NO, RSV_NO, RSV_NO, RSV_NO, RSV_NO, RSV_NO, RSV_NO,
@@ -80,6 +84,25 @@ static void mFM_SortBGData(mFM_bg_data_c** sorted_data_p, mFM_bg_data_c* data, i
         data++;
     }
 }
+
+#ifdef LIBPORPOISE_PORT
+static void mFM_DecodeFGData(mFM_fg_data_c* data, int count) {
+    int entry;
+    int ut_z;
+    int ut_x;
+
+    /* The ARAM copy stays raw; decode only scalar fields owned by this format. */
+    for (entry = 0; entry < count; entry++, data++) {
+        data->fg_id = OSReadBigEndian16(&data->fg_id);
+
+        for (ut_z = 0; ut_z < UT_Z_NUM; ut_z++) {
+            for (ut_x = 0; ut_x < UT_X_NUM; ut_x++) {
+                data->items[ut_z][ut_x] = OSReadBigEndian16(&data->items[ut_z][ut_x]);
+            }
+        }
+    }
+}
+#endif
 
 static void mFM_SortFGData(mFM_fg_data_c** sorted_data_p, mFM_fg_data_c* data, int count, int list_size,
                            int name_start) {
@@ -509,6 +532,9 @@ static int mFM_SetBlockInfo(mFM_fdinfo_c* field_info, mFM_combination_c* combi_t
         fg_data_entries = size / sizeof(mFM_fg_data_c);
 
         _JW_GetResourceAram(JW_GetAramAddress(file_id), (u8*)fg_data, align_size);
+#ifdef LIBPORPOISE_PORT
+        mFM_DecodeFGData(fg_data, fg_data_entries);
+#endif
         combi_info_p = data_combi_table;
         sorted_bg_data = (mFM_bg_data_c**)zelda_malloc(mFM_BG_ID_MAX * sizeof(mFM_bg_data_c**));
 
@@ -1468,6 +1494,9 @@ extern void mFM_InitFgCombiSaveData(GAME* game) {
 
     fg_data_num = fg_datasize / sizeof(mFM_fg_data_c);
     _JW_GetResourceAram(JW_GetAramAddress(RESOURCE_FGDATA), (u8*)fg_data_p, fg_datasize_align);
+#ifdef LIBPORPOISE_PORT
+    mFM_DecodeFGData(fg_data_p, fg_data_num);
+#endif
 
     if (game != NULL) {
         sorted_fg_data_list = (mFM_fg_data_c**)gamealloc_malloc(game_alloc_p, mFM_FG_NUM * sizeof(mFM_fg_data_c*));
@@ -1802,6 +1831,9 @@ extern void mFM_SetIslandNpcRoomData(GAME* game, int malloc_flag) {
     if (fgnpc_data_p != NULL) {
         fgnpc_data_num = fgnpc_size / sizeof(mFM_fg_data_c);
         _JW_GetResourceAram(JW_GetAramAddress(RESOURCE_FGNPCDATA), (u8*)fgnpc_data_p, fgnpc_size_align);
+#ifdef LIBPORPOISE_PORT
+        mFM_DecodeFGData(fgnpc_data_p, fgnpc_data_num);
+#endif
 
         if (malloc_flag == TRUE) {
             sorted_fgnpc_data_list = (mFM_fg_data_c**)zelda_malloc(mFM_FG_NPC_NUM * sizeof(mFM_fg_data_c*));

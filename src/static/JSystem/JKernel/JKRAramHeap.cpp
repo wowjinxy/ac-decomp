@@ -7,15 +7,19 @@ JSUList<JKRAramBlock> JKRAramHeap::sAramList;
 JKRAramHeap::JKRAramHeap(u32 baseAddress, u32 size) : JKRDisposer() {
     OSInitMutex(&this->mMutex);
     this->mHeap = JKRHeap::findFromRoot(this);
+    if (this->mHeap == nullptr) {
+        this->mHeap = JKRHeap::getSystemHeap();
+    }
     this->mSize = ALIGN_PREV(size, 0x20);
     this->mHeadAddress = ALIGN_NEXT(baseAddress, 0x20);
     this->mTailAddress = this->mHeadAddress + this->mSize;
     this->mGroupID = 0xFF;
     #ifdef GAMECUBE
-    //TODO
     JKRAramBlock* block = new (this->mHeap, nullptr) JKRAramBlock(this->mHeadAddress, 0, this->mSize, 0xFF, false);
-    sAramList.append(&block->mLink);
+    #else
+    JKRAramBlock* block = new JKRAramBlock(this->mHeadAddress, 0, this->mSize, 0xFF, false);
     #endif
+    sAramList.append(&block->mLink);
 }
 
 JKRAramHeap::~JKRAramHeap() {

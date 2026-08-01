@@ -76,6 +76,8 @@ bool JKRDvdFile::close() {
             OSErrorLine(212, "cannot close DVD file\n"); /* JKRDvdFile.cpp line 212 */
         }
     }
+
+    return false;
 }
 
 int JKRDvdFile::readData(void* data, s32 length, s32 ofs) {

@@ -59,16 +59,29 @@ static void* GetCallStack() {
 }
 
 static s32 DVDReadMutex(DVDFileInfo* fileInfo, void* addr, s32 len, s32 offs, char* arg4) {
+#ifdef LIBPORPOISE_PORT
+    s32 result;
+#endif
+
     if (DVDT_PAUSE_FLAG == true) {
         OSSleepThread(&dvdt_sleep);
     }
 
     while (true) {
+#ifdef LIBPORPOISE_PORT
+        result = DVDReadPrio(fileInfo, addr, len, offs, 2);
+        if (result != -1 || error_callback == nullptr) {
+#else
         if (DVDReadPrio(fileInfo, addr, len, offs, 2) != -1 || error_callback == nullptr) {
+#endif
             break;
         }
         error_callback(arg4, (u8*)addr);
     }
+
+#ifdef LIBPORPOISE_PORT
+    return result;
+#endif
 }
 
 extern void DVDT_ExtendPath(char* dst, char* ext) {

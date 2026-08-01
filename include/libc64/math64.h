@@ -20,9 +20,7 @@ s16 sins(u16);
 s16 coss(u16);
 #endif
 f32 fatan2(f32, f32);
-#ifdef GAMECUBE
 f32 fsqrt(f32);
-#endif
 f32 facos(f32);
 
 #ifdef __cplusplus

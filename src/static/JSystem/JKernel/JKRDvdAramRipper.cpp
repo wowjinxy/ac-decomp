@@ -9,6 +9,61 @@
 #include "JSystem/JKernel/JKRDvdRipper.h"
 #include "JSystem/JUtility/JUTAssertion.h"
 
+#ifndef GAMECUBE
+#include <dolphin/os/OSHostAddress.h>
+
+namespace {
+
+constexpr u32 HOST_DVD_ARAM_CHUNK_SIZE = 0x4000;
+
+bool hostCopyDvdRangeToAram(JKRDvdFile* dvdFile, u32 fileOffset, u32 destination,
+                            u32 transferSize) {
+    alignas(32) u8 staging[HOST_DVD_ARAM_CHUNK_SIZE];
+    const u32 stagingToken = __OSHostEncodeAddress(staging);
+    if (stagingToken == 0) {
+        return false;
+    }
+
+    bool success = true;
+    u32 transferred = 0;
+    while (transferred < transferSize) {
+        const u32 payloadSize = MIN(transferSize - transferred, HOST_DVD_ARAM_CHUNK_SIZE);
+        const u32 dmaSize = ALIGN_NEXT(payloadSize, 32);
+        if (DVDReadPrio(dvdFile->getFileInfo(), staging, payloadSize,
+                        fileOffset + transferred, 2) != (s32)payloadSize) {
+            success = false;
+            break;
+        }
+        if (dmaSize != payloadSize) {
+            memset(staging + payloadSize, 0, dmaSize - payloadSize);
+        }
+
+        const u32 chunkDestination = destination + transferred;
+        if (ARGetDMAStatus() != 0 ||
+            ARValidateDMA(ARAM_DIR_MRAM_TO_ARAM, stagingToken, chunkDestination, dmaSize) !=
+                AR_DMA_RESULT_SUCCESS) {
+            success = false;
+            break;
+        }
+
+        ARQRequest request = {};
+        ARQPostRequest(&request, 0, ARQ_TYPE_MRAM_TO_ARAM, ARQ_PRIORITY_HIGH,
+                       stagingToken, chunkDestination, dmaSize, nullptr);
+        if (request.length != dmaSize || ARGetDMAStatus() != 0 ||
+            ARGetLastDMAResult() != AR_DMA_RESULT_SUCCESS) {
+            success = false;
+            break;
+        }
+        transferred += payloadSize;
+    }
+
+    __OSHostReleaseAddress(stagingToken);
+    return success;
+}
+
+} // namespace
+#endif
+
 JSUList<JKRADCommand> JKRDvdAramRipper::sDvdAramAsyncList;
 
 bool JKRDvdAramRipper::errorRetry = true;
@@ -23,6 +78,7 @@ JKRAramBlock* JKRDvdAramRipper::loadToAram(s32 entrynum, u32 p2, JKRExpandSwitch
 }
 
 JKRAramBlock* JKRDvdAramRipper::loadToAram(JKRDvdFile* dvdFile, u32 p1, JKRExpandSwitch p2, u32 p3, u32 p4) {
+#ifdef GAMECUBE
     JKRADCommand* command = loadToAram_Async(dvdFile, p1, p2, nullptr, p3, p4);
     syncAram(command, 0);
 
@@ -34,6 +90,105 @@ JKRAramBlock* JKRDvdAramRipper::loadToAram(JKRDvdFile* dvdFile, u32 p1, JKRExpan
     JKRAramBlock* result = command->mBlock;
     delete command;
     return result;
+#else
+    if (dvdFile == nullptr || !dvdFile->isAvailable()) {
+        return nullptr;
+    }
+
+    u32 sourceSize = dvdFile->getFileSize();
+    int compression = JKRCOMPRESSION_NONE;
+    if (p2 == EXPAND_SWITCH_DECOMPRESS) {
+        alignas(32) u8 header[32] = {};
+        if (sourceSize < sizeof(header) ||
+            DVDReadPrio(dvdFile->getFileInfo(), header, sizeof(header), 0, 2) != sizeof(header)) {
+            return nullptr;
+        }
+        compression = JKRCheckCompressed(header);
+        if (compression != JKRCOMPRESSION_NONE) {
+            sourceSize = JKRDecompExpandSize(header);
+        }
+    }
+
+    if (p4 != 0 && sourceSize > p4) {
+        sourceSize = p4;
+    }
+    if (p3 > sourceSize) {
+        return nullptr;
+    }
+    const u32 transferSize = sourceSize - p3;
+    if (transferSize > 0xffffffe0UL) {
+        return nullptr;
+    }
+    const u32 dmaSize = ALIGN_NEXT(transferSize, 32);
+
+    JKRAramBlock* ownedBlock = nullptr;
+    u32 destination = p1;
+    if (destination == 0) {
+        ownedBlock = JKRAllocFromAram(dmaSize == 0 ? 32 : dmaSize, JKRAramHeap::Head);
+        if (ownedBlock == nullptr) {
+            return nullptr;
+        }
+        destination = ownedBlock->getAddress();
+    }
+
+    if (!JKR_ISALIGNED32(destination) || destination > ARGetSize() ||
+        dmaSize > ARGetSize() - destination) {
+        delete ownedBlock;
+        return nullptr;
+    }
+    if (transferSize == 0) {
+        return ownedBlock != nullptr ? ownedBlock : reinterpret_cast<JKRAramBlock*>(-1);
+    }
+
+    if (compression == JKRCOMPRESSION_NONE) {
+        if (!hostCopyDvdRangeToAram(dvdFile, p3, destination, transferSize)) {
+            delete ownedBlock;
+            return nullptr;
+        }
+        return ownedBlock != nullptr ? ownedBlock : reinterpret_cast<JKRAramBlock*>(-1);
+    }
+
+    u8* loadedFile = reinterpret_cast<u8*>(JKRDvdRipper::loadToMainRAM(
+        dvdFile, nullptr, p2, 0, JKRGetSystemHeap(), JKRDvdRipper::ALLOC_DIR_TOP, 0, nullptr));
+    if (loadedFile == nullptr) {
+        delete ownedBlock;
+        return nullptr;
+    }
+
+    u8* dmaBuffer = reinterpret_cast<u8*>(JKRAllocFromSysHeap(dmaSize, 32));
+    if (dmaBuffer == nullptr) {
+        JKRFreeToSysHeap(loadedFile);
+        delete ownedBlock;
+        return nullptr;
+    }
+    memcpy(dmaBuffer, loadedFile + p3, transferSize);
+    memset(dmaBuffer + transferSize, 0, dmaSize - transferSize);
+    JKRFreeToSysHeap(loadedFile);
+
+    const u32 sourceToken = __OSHostEncodeAddress(dmaBuffer);
+    if (sourceToken == 0 || ARGetDMAStatus() != 0 ||
+        ARValidateDMA(ARAM_DIR_MRAM_TO_ARAM, sourceToken, destination, dmaSize) !=
+            AR_DMA_RESULT_SUCCESS) {
+        __OSHostReleaseAddress(sourceToken);
+        JKRFreeToSysHeap(dmaBuffer);
+        delete ownedBlock;
+        return nullptr;
+    }
+
+    ARQRequest request = {};
+    ARQPostRequest(&request, 0, ARQ_TYPE_MRAM_TO_ARAM, ARQ_PRIORITY_HIGH, sourceToken,
+                   destination, dmaSize, nullptr);
+    const bool transferred = ARGetDMAStatus() == 0 &&
+                             ARGetLastDMAResult() == AR_DMA_RESULT_SUCCESS;
+    __OSHostReleaseAddress(sourceToken);
+    JKRFreeToSysHeap(dmaBuffer);
+
+    if (!transferred) {
+        delete ownedBlock;
+        return nullptr;
+    }
+    return ownedBlock != nullptr ? ownedBlock : reinterpret_cast<JKRAramBlock*>(-1);
+#endif
 }
 
 JKRADCommand* JKRDvdAramRipper::loadToAram_Async(JKRDvdFile* dvdFile, u32 p1, JKRExpandSwitch expSwitch,
@@ -273,8 +428,8 @@ int decompSZS_subroutine(u8* src, u32 dmaAddr) {
     if (src[0] != 'Y' || src[1] != 'a' || src[2] != 'z' || src[3] != '0')
         return -1;
 
-    SYaz0Header* header = (SYaz0Header*)src;
-    endPtr = dmaAddr + (header->length - fileOffset);
+    const u32 expandSize = JKRDecompExpandSize(src);
+    endPtr = dmaAddr + (expandSize - fileOffset);
     if (endPtr > dmaAddr + maxDest)
         endPtr = dmaAddr + maxDest;
 

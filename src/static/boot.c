@@ -151,6 +151,14 @@ int LoadStringTable(const char* table) {  // https://decomp.me/scratch/7syDa
  */
 extern void UnLink(OSModuleHeader* module) {
   if (module != nullptr) {
+#ifdef LIBPORPOISE_PORT
+    OSReport("module epilog start\n");
+    OSRunModuleEpilog(&module->info);
+    OSReport("module epilog complete\n");
+    OSReport("module unlink start\n");
+    OSUnlink(&module->info);
+    OSReport("module unlink complete\n");
+#else
     if (module->epilog != 0) {
       OSReport("エピローグ開始\n"); /* epilog start */
       ((void (*)())module->epilog)();
@@ -160,6 +168,7 @@ extern void UnLink(OSModuleHeader* module) {
     OSReport("アンリンク中\n"); /* unlinking */
     OSUnlink(&module->info);
     OSReport("アンリンク完了\n"); /* unlinking complete */
+#endif
   }
 
   JW_Free(module);
@@ -178,8 +187,15 @@ OSModuleHeader* LoadLink(const char* module_name) {
   void* bss;
   int alignLength;
   OSModuleHeader* module;
+#ifdef LIBPORPOISE_PORT
+  u32 bssSize;
+  BOOL bssAllocatedSeparately;
+#endif
 
   bss = nullptr;
+#ifdef LIBPORPOISE_PORT
+  bssAllocatedSeparately = FALSE;
+#endif
   OSReport("モジュール(%s)の読み込み中\n", module_name); /* Loading module (%s) */
   module = (OSModuleHeader*)JC__JKRDvdToMainRam_byName(module_name, nullptr, EXPAND_SWITCH_DECOMPRESS);
   if (module == nullptr) {
@@ -196,21 +212,40 @@ OSModuleHeader* LoadLink(const char* module_name) {
   OSReport("length=%08x\n", length);
   JC__JKRDetachResource(module);
   if (result) {
+#ifdef LIBPORPOISE_PORT
+    bssSize = OSGetModuleBssSize(&module->info);
+    bss = soundArenaAlloc(bssSize);
+#else
     bss = soundArenaAlloc(module->bssSize);
+#endif
 
     /* This case will never happen because soundArenaAlloc() was stubbed to always return nullptr. */
     if (bss != nullptr) {
+#ifdef LIBPORPOISE_PORT
+      OSReport("sound arena %08x used bss=%08x\n", bssSize, bss);
+      emu64_texture_cache_data_entry_set((u8*)module, (u8*)module + length);
+#else
       OSReport("サウンドアリーナ %08x 使用 bss=%08x\n", module->bssSize, bss);  /* Sound Arena %08x used bss=%08x */
       emu64_texture_cache_data_entry_set((u8*)module, (u8*)module + length);
+#endif
     }
     else {
       alignLength = ALIGN_NEXT(length, 32);
+#ifdef LIBPORPOISE_PORT
+      if (JW_Resize(module, alignLength + bssSize) >= 0) {
+#else
       if (JW_Resize(module, alignLength + module->bssSize) >= 0) {
+#endif
         bss = (u8*)module + alignLength;
         emu64_texture_cache_data_entry_set((u8*)module, (u8*)module + alignLength);
       }
       else {
+#ifdef LIBPORPOISE_PORT
+        bss = JW_Alloc(bssSize, 32);
+        bssAllocatedSeparately = bss != nullptr;
+#else
         bss = JW_Alloc(module->bssSize, 32);
+#endif
         if (bss != nullptr) {
           emu64_texture_cache_data_entry_set((u8*)module, (u8*)module + length);
         }
@@ -220,13 +255,29 @@ OSModuleHeader* LoadLink(const char* module_name) {
       }
     }
         
+#ifdef LIBPORPOISE_PORT
+    if (!OSLinkByName(module_name, &module->info, bss)) {
+      goto failed;
+    }
+    if (!OSRunModuleProlog(&module->info)) {
+      OSUnlink(&module->info);
+      goto failed;
+    }
+#else
     OSLink(&module->info, bss);
     ((void (*)())module->prolog)();
+#endif
     return module;
   }
 
 failed:
+#ifdef LIBPORPOISE_PORT
+  if (bssAllocatedSeparately) {
+    JW_Free(bss);
+  }
+#else
   JW_Free(bss);
+#endif
   JW_Free(module);
   return nullptr;
 }
@@ -532,6 +583,12 @@ int bootMain(int argc, const char** argv)
   InitialStartTime = osGetTime();
   OSInit();
   OSInitAlarm();
+#ifdef LIBPORPOISE_PORT
+  if (!RegisterForestaNativeModule()) {
+    OSReport("Failed to register foresta native module: %s\n", OSGetModuleLastError());
+    return -1;
+  }
+#endif
 
   /* Initialize stack */
   var1 = ((u32)OSGetStackPointer() - 0x100);
